@@ -342,6 +342,44 @@ export const QuadX =
     }
   }
 
+export const QuadY =
+  (c0Id: number, c1Id: number, c2Id: number): Function$ =>
+  (params: Params) => {
+    const c0 = getParamOrThrow(params, c0Id)
+    const c1 = getParamOrThrow(params, c1Id)
+    const c2 = getParamOrThrow(params, c2Id)
+
+    return (argSizes: number[]) => {
+      const y = BigInt(argSizes[1])
+      return c0 + c1 * y + c2 * y * y
+    }
+  }
+
+export const QuadZ =
+  (c0Id: number, c1Id: number, c2Id: number): Function$ =>
+  (params: Params) => {
+    const c0 = getParamOrThrow(params, c0Id)
+    const c1 = getParamOrThrow(params, c1Id)
+    const c2 = getParamOrThrow(params, c2Id)
+
+    return (argSizes: number[]) => {
+      const z = BigInt(argSizes[2])
+      return c0 + c1 * z + c2 * z * z
+    }
+  }
+
+export const LiteralYOrLinearZ =
+  (interceptId: number, slopeId: number): Function$ =>
+  (params: Params) => {
+    const intercept = getParamOrThrow(params, interceptId)
+    const slope = getParamOrThrow(params, slopeId)
+
+    return (argSizes: number[]) => {
+      const y = BigInt(argSizes[1])
+      return y == 0n ? intercept + slope * BigInt(argSizes[2]) : y
+    }
+  }
+
 export const LinearXY =
   (interceptId: number, slopeXId: number, slopeYId: number): Function$ =>
   (params: Params) => {

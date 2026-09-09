@@ -1,5 +1,7 @@
 import { Data, Either, Encoding } from "effect"
+import * as BigEndian from "../../Codecs/BigEndian.js"
 import * as Bytes from "../../Codecs/Bytes.js"
+import * as LittleEndian from "../../Codecs/LittleEndian.js"
 import * as Utf8 from "../../Codecs/Utf8.js"
 import * as Crypto from "../../Crypto/index.js"
 import type { MachineContext, Value as CekValue } from "./Cek.js"
@@ -51,6 +53,10 @@ export class InvalidLength extends Data.TaggedError(
   }
 }
 
+export class InvalidArgument extends Data.TaggedError(
+  "Uplc.Builtins.InvalidArgument"
+)<{ message: string }> {}
+
 export type Builtin = {
   name: string
   cpuModel: Cost.Function
@@ -67,6 +73,7 @@ export type Builtin = {
     | DivisionByZero
     | OutOfRange
     | InvalidLength
+    | InvalidArgument
     | Value.AssetValueError
     | Encoding.DecodeException
   >
@@ -595,6 +602,36 @@ export const blake2b_256V1: Builtin = {
       Either.map((a) => ({ _tag: "Const", value: Crypto.Blake2b.hashSync(a) }))
     )
   }
+}
+
+export const keccak_256V3: Builtin = {
+  name: "keccak_256",
+  forceCount: 0,
+  nArgs: 1,
+  cpuModel: Cost.Linear(235, 236)(Cost.First),
+  memModel: Cost.Constant(237),
+  call: ([a]) =>
+    expectBytes(a, 0).pipe(
+      Either.map((a) => ({
+        _tag: "Const",
+        value: Crypto.Keccak.hashSync(a)
+      }))
+    )
+}
+
+export const blake2b_224V3: Builtin = {
+  name: "blake2b_224",
+  forceCount: 0,
+  nArgs: 1,
+  cpuModel: Cost.Linear(238, 239)(Cost.First),
+  memModel: Cost.Constant(240),
+  call: ([a]) =>
+    expectBytes(a, 0).pipe(
+      Either.map((a) => ({
+        _tag: "Const",
+        value: Crypto.Blake2b.hashSync(a, 28)
+      }))
+    )
 }
 
 export const verifyEd25519SignatureV1: Builtin = {
@@ -2295,6 +2332,114 @@ export const bls12_381_finalVerifyV3: Builtin = {
     )
 }
 
+const MAX_INTEGER_TO_BYTESTRING_WIDTH = 8192n
+
+function integerToByteStringWidthSize(value: Value.Value): number {
+  if (
+    typeof value != "bigint" ||
+    value < 0n ||
+    value > MAX_INTEGER_TO_BYTESTRING_WIDTH
+  ) {
+    return Value.memSize(value)
+  }
+
+  const width = Number(value)
+  return width == 0 ? 0 : Math.floor((width - 1) / 8) + 1
+}
+
+function encodeUnsignedInteger(
+  bigEndian: boolean,
+  width: bigint,
+  value: bigint
+): Either.Either<Uint8Array, InvalidArgument> {
+  if (width < 0n || width > MAX_INTEGER_TO_BYTESTRING_WIDTH) {
+    return Either.left(
+      new InvalidArgument({
+        message: `integerToByteString: width must be between 0 and ${MAX_INTEGER_TO_BYTESTRING_WIDTH}`
+      })
+    )
+  }
+
+  if (value < 0n) {
+    return Either.left(
+      new InvalidArgument({
+        message: "integerToByteString: value must be non-negative"
+      })
+    )
+  }
+
+  let bytes = value == 0n && width == 0n ? [] : BigEndian.encode(value)
+
+  if (bytes.length > Number(MAX_INTEGER_TO_BYTESTRING_WIDTH)) {
+    return Either.left(
+      new InvalidArgument({
+        message: "integerToByteString: value exceeds the 8192-byte limit"
+      })
+    )
+  }
+
+  const targetWidth = Number(width)
+
+  if (targetWidth != 0 && bytes.length > targetWidth) {
+    return Either.left(
+      new InvalidArgument({
+        message: `integerToByteString: value does not fit in ${targetWidth} bytes`
+      })
+    )
+  }
+
+  if (!bigEndian) {
+    bytes.reverse()
+  }
+
+  if (targetWidth != 0 && bytes.length != targetWidth) {
+    bytes = bigEndian
+      ? Bytes.prepad(bytes, targetWidth)
+      : Bytes.pad(bytes, targetWidth)
+  }
+
+  return Either.right(Bytes.toUint8Array(bytes))
+}
+
+export const integerToByteStringV3: Builtin = {
+  name: "integerToByteString",
+  forceCount: 0,
+  nArgs: 3,
+  cpuModel: Cost.QuadZ(241, 242, 243),
+  memModel: Cost.LiteralYOrLinearZ(244, 245),
+  argSizes: (args) => withArgSize(args, 1, integerToByteStringWidthSize),
+  call: ([bigEndian, width, value]) =>
+    Either.all([
+      expectBool(bigEndian, 0),
+      expectInteger(width, 1),
+      expectInteger(value, 2)
+    ]).pipe(
+      Either.flatMap(([bigEndian, width, value]) =>
+        encodeUnsignedInteger(bigEndian, width, value)
+      ),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
+export const byteStringToIntegerV3: Builtin = {
+  name: "byteStringToInteger",
+  forceCount: 0,
+  nArgs: 2,
+  cpuModel: Cost.QuadY(246, 247, 248),
+  memModel: Cost.Linear(249, 250)(Cost.Second),
+  call: ([bigEndian, bytes]) =>
+    Either.all([expectBool(bigEndian, 0), expectBytes(bytes, 1)]).pipe(
+      Either.flatMap(([bigEndian, bytes]) =>
+        bytes.length == 0
+          ? Either.right(0n)
+          : bigEndian
+            ? BigEndian.decode(bytes)
+            : LittleEndian.decode(bytes)
+      ),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
 export const lengthOfArrayV3: Builtin = {
   name: "lengthOfArray",
   forceCount: 1,
@@ -2652,7 +2797,11 @@ export const V3: (Builtin | undefined)[] = [
   bls12_381_millerLoopV3, // 68
   bls12_381_mulMlResultV3, // 69
   bls12_381_finalVerifyV3, // 70
-  ...globalThis.Array<Builtin | undefined>(18), // 71-88, not implemented yet
+  keccak_256V3, // 71
+  blake2b_224V3, // 72
+  integerToByteStringV3, // 73
+  byteStringToIntegerV3, // 74
+  ...globalThis.Array<Builtin | undefined>(14), // 75-88, not implemented yet
   lengthOfArrayV3, // 89
   listToArrayV3, // 90
   indexArrayV3, // 91

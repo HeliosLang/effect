@@ -23,7 +23,11 @@ describe("Van Rossem UPLC types", () => {
   })
 
   it("uses stable builtin IDs while leaving unsupported IDs empty", () => {
-    expect(Builtins.V3[71]).toBeUndefined()
+    expect(Builtins.V3[71]?.name).toBe("keccak_256")
+    expect(Builtins.V3[72]?.name).toBe("blake2b_224")
+    expect(Builtins.V3[73]?.name).toBe("integerToByteString")
+    expect(Builtins.V3[74]?.name).toBe("byteStringToInteger")
+    expect(Builtins.V3[75]).toBeUndefined()
     expect(Builtins.V3[89]?.name).toBe("lengthOfArray")
     expect(Builtins.V3[90]?.name).toBe("listToArray")
     expect(Builtins.V3[91]?.name).toBe("indexArray")
