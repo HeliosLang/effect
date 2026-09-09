@@ -173,7 +173,7 @@ function evalContext(
     case 3:
       return {
         builtins: Builtins.V3,
-        costParams: costParams ?? Cost.PARAMS_V3_CONWAY,
+        costParams: costParams ?? Cost.PARAMS_V3_VAN_ROSSEM,
         logger
       }
   }

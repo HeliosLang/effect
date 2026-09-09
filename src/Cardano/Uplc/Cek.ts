@@ -18,7 +18,7 @@ import type {
 import { memSize } from "./Value.js"
 
 export type EvalContext = {
-  builtins: readonly Builtin[]
+  builtins: readonly (Builtin | undefined)[]
   costParams: readonly number[]
   logger?: Logger | undefined
 }
@@ -1174,16 +1174,17 @@ function reduceApplyToFrame(
       const args = leftValue.args.concat([rightValue])
 
       if (args.length == b.nArgs) {
-        ctx.cost.incrArgSizesCost(
-          b.name,
-          args.map((a) => {
-            if ("value" in a) {
-              return memSize(a.value)
-            } else {
-              return 1
-            }
-          })
-        )
+        const argSizes = b.argSizes
+          ? b.argSizes(args)
+          : args.map((a) => {
+              if ("value" in a) {
+                return memSize(a.value)
+              } else {
+                return 1
+              }
+            })
+
+        ctx.cost.incrArgSizesCost(b.name, argSizes)
 
         const callSites: CallSite[] = args.map((a, i) => {
           if (i == args.length - 1) {
@@ -1209,9 +1210,7 @@ function reduceApplyToFrame(
         if (callResult._tag == "Left") {
           return {
             kind: "error",
-            message:
-              (callResult.left.message ?? callResult.left._tag) +
-              ` (in ${b.name})`,
+            message: callResult.left.message + ` (in ${b.name})`,
             stack: pushStackCallSites(frameStack, ...callSites)
           }
         } else {

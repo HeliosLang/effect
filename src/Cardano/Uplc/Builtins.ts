@@ -57,6 +57,7 @@ export type Builtin = {
   memModel: Cost.Function
   forceCount: number
   nArgs: number
+  argSizes?: ((args: readonly CekValue[]) => number[]) | undefined
   call(
     args: CekValue[],
     ctx: MachineContext
@@ -66,6 +67,7 @@ export type Builtin = {
     | DivisionByZero
     | OutOfRange
     | InvalidLength
+    | Value.AssetValueError
     | Encoding.DecodeException
   >
 }
@@ -1698,6 +1700,59 @@ function expectList(
   )
 }
 
+function expectArray(
+  arg: CekValue | undefined,
+  index: number
+): Either.Either<Value.Array, WrongArgType> {
+  return expectConst(arg, index).pipe(
+    Either.flatMap((value) =>
+      Value.isArray(value)
+        ? Either.right(value)
+        : Either.left(
+            new WrongArgType(index, "array", Value.describeType(value))
+          )
+    )
+  )
+}
+
+function expectAssetValue(
+  arg: CekValue | undefined,
+  index: number
+): Either.Either<Value.AssetValue, WrongArgType> {
+  return expectConst(arg, index).pipe(
+    Either.flatMap((value) =>
+      Value.isAssetValue(value)
+        ? Either.right(value)
+        : Either.left(
+            new WrongArgType(index, "value", Value.describeType(value))
+          )
+    )
+  )
+}
+
+function sizedConst(
+  arg: CekValue | undefined,
+  size: (value: Value.Value) => number
+): number {
+  return arg?._tag == "Const" ? size(arg.value) : 1
+}
+
+function defaultArgSizes(args: readonly CekValue[]): number[] {
+  return args.map((arg) =>
+    sizedConst(arg, (value) => Value.memSize(value))
+  )
+}
+
+function withArgSize(
+  args: readonly CekValue[],
+  index: number,
+  size: (value: Value.Value) => number
+): number[] {
+  const sizes = defaultArgSizes(args)
+  sizes[index] = sizedConst(args[index], size)
+  return sizes
+}
+
 function expectIntegerList(
   arg: CekValue | undefined,
   index: number
@@ -1958,8 +2013,8 @@ export const bls12_381_G1_multiScalarMulV3: Builtin = {
   name: "bls12_381_G1_multiScalarMul",
   forceCount: 0,
   nArgs: 2,
-  cpuModel: Cost.Linear(208, 209)(Cost.Min),
-  memModel: Cost.Constant(210),
+  cpuModel: Cost.Linear(313, 314)(Cost.Min),
+  memModel: Cost.Constant(315),
   call: ([scalars, points]) =>
     Either.all([
       expectBls12_381Scalars(scalars, 0, "G1"),
@@ -2101,8 +2156,8 @@ export const bls12_381_G2_multiScalarMulV3: Builtin = {
   name: "bls12_381_G2_multiScalarMul",
   forceCount: 0,
   nArgs: 2,
-  cpuModel: Cost.Linear(224, 225)(Cost.Min),
-  memModel: Cost.Constant(226),
+  cpuModel: Cost.Linear(316, 317)(Cost.Min),
+  memModel: Cost.Constant(318),
   call: ([scalars, points]) =>
     Either.all([
       expectBls12_381Scalars(scalars, 0, "G2"),
@@ -2240,6 +2295,180 @@ export const bls12_381_finalVerifyV3: Builtin = {
     )
 }
 
+export const lengthOfArrayV3: Builtin = {
+  name: "lengthOfArray",
+  forceCount: 1,
+  nArgs: 1,
+  cpuModel: Cost.Constant(305),
+  memModel: Cost.Constant(306),
+  call: ([array]) =>
+    expectArray(array, 0).pipe(
+      Either.map(({ items }) => ({ _tag: "Const", value: BigInt(items.length) }))
+    )
+}
+
+export const listToArrayV3: Builtin = {
+  name: "listToArray",
+  forceCount: 1,
+  nArgs: 1,
+  cpuModel: Cost.Linear(307, 308)(Cost.First),
+  memModel: Cost.Linear(309, 310)(Cost.First),
+  argSizes: (args) =>
+    withArgSize(args, 0, (value) =>
+      Value.isList(value) ? value.items.length : Value.memSize(value)
+    ),
+  call: ([list]) =>
+    expectList(list, 0).pipe(
+      Either.map(({ itemType, items }) => ({
+        _tag: "Const",
+        value: { _tag: "Array", itemType, items: items.slice() }
+      }))
+    )
+}
+
+export const indexArrayV3: Builtin = {
+  name: "indexArray",
+  forceCount: 1,
+  nArgs: 2,
+  cpuModel: Cost.Constant(311),
+  memModel: Cost.Constant(312),
+  call: ([array, index]) =>
+    Either.all([expectArray(array, 0), expectInteger(index, 1)]).pipe(
+      Either.flatMap(([{ items }, i]) =>
+        i < 0n || i >= BigInt(items.length)
+          ? Either.left(new OutOfRange(items.length, Number(i)))
+          : Either.right({ _tag: "Const" as const, value: items[Number(i)] })
+      )
+    )
+}
+
+export const insertCoinV3: Builtin = {
+  name: "insertCoin",
+  forceCount: 0,
+  nArgs: 4,
+  cpuModel: Cost.Linear(319, 320)(Cost.Fourth),
+  memModel: Cost.Linear(321, 322)(Cost.Fourth),
+  argSizes: (args) =>
+    withArgSize(args, 3, (value) =>
+      Value.isAssetValue(value)
+        ? Value.assetValueMaxDepth(value)
+        : Value.memSize(value)
+    ),
+  call: ([policy, name, quantity, value]) =>
+    Either.all([
+      expectBytes(policy, 0),
+      expectBytes(name, 1),
+      expectInteger(quantity, 2),
+      expectAssetValue(value, 3)
+    ]).pipe(
+      Either.flatMap(([policy, name, quantity, value]) =>
+        Value.insertCoin(policy, name, quantity, value)
+      ),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
+export const lookupCoinV3: Builtin = {
+  name: "lookupCoin",
+  forceCount: 0,
+  nArgs: 3,
+  cpuModel: Cost.Linear(323, 324)(Cost.Third),
+  memModel: Cost.Constant(325),
+  argSizes: (args) =>
+    withArgSize(args, 2, (value) =>
+      Value.isAssetValue(value)
+        ? Value.assetValueMaxDepth(value)
+        : Value.memSize(value)
+    ),
+  call: ([policy, name, value]) =>
+    Either.all([
+      expectBytes(policy, 0),
+      expectBytes(name, 1),
+      expectAssetValue(value, 2)
+    ]).pipe(
+      Either.map(([policy, name, value]) => ({
+        _tag: "Const",
+        value: Value.lookupCoin(policy, name, value)
+      }))
+    )
+}
+
+export const unionValueV3: Builtin = {
+  name: "unionValue",
+  forceCount: 0,
+  nArgs: 2,
+  cpuModel: Cost.InteractionXY(326, 327, 328, 329),
+  memModel: Cost.Linear(330, 331)(Cost.Sum),
+  call: ([a, b]) =>
+    Either.all([expectAssetValue(a, 0), expectAssetValue(b, 1)]).pipe(
+      Either.flatMap(([a, b]) => Value.unionAssetValues(a, b)),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
+export const valueContainsV3: Builtin = {
+  name: "valueContains",
+  forceCount: 0,
+  nArgs: 2,
+  cpuModel: Cost.ConstantBelowDiag(332)(Cost.LinearXY(333, 334, 335)),
+  memModel: Cost.Constant(336),
+  call: ([container, contained]) =>
+    Either.all([
+      expectAssetValue(container, 0),
+      expectAssetValue(contained, 1)
+    ]).pipe(
+      Either.flatMap(([container, contained]) =>
+        Value.assetValueContains(container, contained)
+      ),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
+export const valueDataV3: Builtin = {
+  name: "valueData",
+  forceCount: 0,
+  nArgs: 1,
+  cpuModel: Cost.Linear(337, 338)(Cost.First),
+  memModel: Cost.Linear(339, 340)(Cost.First),
+  call: ([value]) =>
+    expectAssetValue(value, 0).pipe(
+      Either.flatMap(Value.assetValueToData),
+      Either.map((data) => ({ _tag: "Const", value: { data } }))
+    )
+}
+
+export const unValueDataV3: Builtin = {
+  name: "unValueData",
+  forceCount: 0,
+  nArgs: 1,
+  cpuModel: Cost.QuadX(341, 342, 343),
+  memModel: Cost.Linear(344, 345)(Cost.First),
+  argSizes: (args) =>
+    withArgSize(args, 0, (value) =>
+      Value.isData(value)
+        ? Value.dataNodeCount(value.data)
+        : Value.memSize(value)
+    ),
+  call: ([value]) =>
+    expectData(value, 0).pipe(
+      Either.flatMap(({ data }) => Value.assetValueFromData(data)),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
+export const scaleValueV3: Builtin = {
+  name: "scaleValue",
+  forceCount: 0,
+  nArgs: 2,
+  cpuModel: Cost.Linear(346, 347)(Cost.Second),
+  memModel: Cost.Linear(348, 349)(Cost.Second),
+  call: ([scalar, value]) =>
+    Either.all([expectInteger(scalar, 0), expectAssetValue(value, 1)]).pipe(
+      Either.flatMap(([scalar, value]) => Value.scaleAssetValue(scalar, value)),
+      Either.map((value) => ({ _tag: "Const", value }))
+    )
+}
+
 export const V1: Builtin[] = [
   addIntegerV1, // 0
   subtractIntegerV1, // 1
@@ -2351,7 +2580,7 @@ export const V2: Builtin[] = [
   verifySchnorrSecp256k1SignatureV2 // 53
 ]
 
-export const V3: Builtin[] = [
+export const V3: (Builtin | undefined)[] = [
   addIntegerV1, // 0
   subtractIntegerV3, // 1
   multiplyIntegerV3, // 2
@@ -2410,17 +2639,30 @@ export const V3: Builtin[] = [
   bls12_381_G1_negV3, // 55
   bls12_381_G1_scalarMulV3, // 56
   bls12_381_G1_equalV3, // 57
-  bls12_381_G1_hashToGroupV3, // 58
-  bls12_381_G1_compressV3, // 59
-  bls12_381_G1_uncompressV3, // 60
+  bls12_381_G1_compressV3, // 58
+  bls12_381_G1_uncompressV3, // 59
+  bls12_381_G1_hashToGroupV3, // 60
   bls12_381_G2_addV3, // 61
   bls12_381_G2_negV3, // 62
   bls12_381_G2_scalarMulV3, // 63
   bls12_381_G2_equalV3, // 64
-  bls12_381_G2_hashToGroupV3, // 65
-  bls12_381_G2_compressV3, // 66
-  bls12_381_G2_uncompressV3, // 67
+  bls12_381_G2_compressV3, // 65
+  bls12_381_G2_uncompressV3, // 66
+  bls12_381_G2_hashToGroupV3, // 67
   bls12_381_millerLoopV3, // 68
   bls12_381_mulMlResultV3, // 69
-  bls12_381_finalVerifyV3 // 70
+  bls12_381_finalVerifyV3, // 70
+  ...globalThis.Array<Builtin | undefined>(18), // 71-88, not implemented yet
+  lengthOfArrayV3, // 89
+  listToArrayV3, // 90
+  indexArrayV3, // 91
+  bls12_381_G1_multiScalarMulV3, // 92
+  bls12_381_G2_multiScalarMulV3, // 93
+  insertCoinV3, // 94
+  lookupCoinV3, // 95
+  unionValueV3, // 96
+  valueContainsV3, // 97
+  valueDataV3, // 98
+  unValueDataV3, // 99
+  scaleValueV3 // 100
 ]

@@ -315,7 +315,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
   }
 
   function callBuiltinEither(name: string, args: readonly Value.Value[]) {
-    const builtin = blsBuiltins.find((builtin) => builtin.name == name)
+    const builtin = blsBuiltins.find((builtin) => builtin?.name == name)
 
     if (builtin == undefined) {
       throw new Error(`missing builtin '${name}'`)

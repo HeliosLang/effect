@@ -1,7 +1,11 @@
 import { Either, Encoding, Schema } from "effect"
 import * as BigEndian from "../../Codecs/BigEndian.js"
 import * as Bits from "../../Codecs/Bits.js"
-import { toArray, toUint8Array } from "../../Codecs/Bytes.js"
+import {
+  compare as compareBytes,
+  toArray,
+  toUint8Array
+} from "../../Codecs/Bytes.js"
 import * as Flat from "../../Codecs/Flat.js"
 import * as Bls12_381 from "../../Crypto/Bls12_381.js"
 import * as Utf8 from "../../Codecs/Utf8.js"
@@ -56,7 +60,502 @@ export const List = Schema.Struct({
 })
 
 export function isList(v: Value): v is List {
-  return typeof v == "object" && v != null && "items" in v
+  return (
+    typeof v == "object" &&
+    v != null &&
+    "items" in v &&
+    !("_tag" in v && v._tag == "Array")
+  )
+}
+
+export type Array = {
+  readonly _tag: "Array"
+  readonly itemType: Type.Type
+  readonly items: readonly Value[]
+}
+
+export const Array = Schema.TaggedStruct("Array", {
+  itemType: Schema.typeSchema(Type.Type),
+  items: Schema.Array(SuspendedValue)
+}).pipe(
+  Schema.filter((value) => {
+    const result = makeArray(value.itemType, value.items)
+    return Either.isRight(result) || result.left.message
+  })
+)
+
+export function isArray(v: Value): v is Array {
+  return typeof v == "object" && v != null && "_tag" in v && v._tag == "Array"
+}
+
+export type AssetValueToken = {
+  readonly name: Uint8Array
+  readonly quantity: bigint
+}
+
+export type AssetValuePolicy = {
+  readonly policy: Uint8Array
+  readonly tokens: readonly AssetValueToken[]
+}
+
+/** Runtime representation of the UPLC `value` primitive. */
+export type AssetValue = {
+  readonly _tag: "AssetValue"
+  readonly entries: readonly AssetValuePolicy[]
+  readonly totalSize: number
+  readonly maxInnerSize: number
+  readonly negativeAmounts: number
+}
+
+const AssetValueToken = Schema.Struct({
+  name: Schema.Uint8ArrayFromSelf,
+  quantity: Schema.BigIntFromSelf
+})
+
+const AssetValuePolicy = Schema.Struct({
+  policy: Schema.Uint8ArrayFromSelf,
+  tokens: Schema.Array(AssetValueToken)
+})
+
+export const AssetValue = Schema.TaggedStruct("AssetValue", {
+  entries: Schema.Array(AssetValuePolicy),
+  totalSize: Schema.Int,
+  maxInnerSize: Schema.Int,
+  negativeAmounts: Schema.Int
+}).pipe(
+  Schema.filter((value) => {
+    const result = makeAssetValue(value.entries)
+
+    if (Either.isLeft(result)) {
+      return result.left.message
+    }
+
+    const canonical = result.right
+    return (
+      (canonical.totalSize == value.totalSize &&
+        canonical.maxInnerSize == value.maxInnerSize &&
+        canonical.negativeAmounts == value.negativeAmounts) ||
+      "invalid cached value metrics"
+    )
+  })
+)
+
+export function isAssetValue(v: Value): v is AssetValue {
+  return (
+    typeof v == "object" &&
+    v != null &&
+    "_tag" in v &&
+    v._tag == "AssetValue"
+  )
+}
+
+export class AssetValueError extends Error {}
+
+export const MIN_ASSET_QUANTITY = -(2n ** 127n)
+export const MAX_ASSET_QUANTITY = 2n ** 127n - 1n
+export const MAX_ASSET_KEY_LENGTH = 32
+export const MAX_VALUE_DATA_SIZE = 40_000
+
+export function makeArray(
+  itemType: Type.Type,
+  items: readonly Value[]
+): Either.Either<Array, Error> {
+  for (const item of items) {
+    if (toType(item) != itemType) {
+      return Either.left(
+        new Error(
+          `array item has type ${describeType(item)}, expected ${Type.toString(itemType)}`
+        )
+      )
+    }
+  }
+
+  return Either.right({ _tag: "Array", itemType, items: items.slice() })
+}
+
+function isQuantity(value: bigint): boolean {
+  return value >= MIN_ASSET_QUANTITY && value <= MAX_ASSET_QUANTITY
+}
+
+function copyAssetEntries(
+  entries: readonly AssetValuePolicy[]
+): AssetValuePolicy[] {
+  return entries.map(({ policy, tokens }) => ({
+    policy: policy.slice(),
+    tokens: tokens.map(({ name, quantity }) => ({
+      name: name.slice(),
+      quantity
+    }))
+  }))
+}
+
+export function makeAssetValue(
+  inputEntries: readonly AssetValuePolicy[],
+  context = "value"
+): Either.Either<AssetValue, AssetValueError> {
+  const entries = copyAssetEntries(inputEntries)
+  let previousPolicy: Uint8Array | undefined
+  let totalSize = 0
+  let maxInnerSize = 0
+  let negativeAmounts = 0
+
+  for (const { policy, tokens } of entries) {
+    if (policy.length > MAX_ASSET_KEY_LENGTH) {
+      return Either.left(new AssetValueError(`${context}: invalid policy key`))
+    }
+
+    if (previousPolicy && compareBytes(previousPolicy, policy) >= 0) {
+      return Either.left(
+        new AssetValueError(`${context}: policy keys not strictly ascending`)
+      )
+    }
+
+    if (tokens.length == 0) {
+      return Either.left(new AssetValueError(`${context}: empty token map`))
+    }
+
+    let previousName: Uint8Array | undefined
+
+    for (const { name, quantity } of tokens) {
+      if (name.length > MAX_ASSET_KEY_LENGTH) {
+        return Either.left(new AssetValueError(`${context}: invalid token key`))
+      }
+
+      if (previousName && compareBytes(previousName, name) >= 0) {
+        return Either.left(
+          new AssetValueError(`${context}: token keys not strictly ascending`)
+        )
+      }
+
+      if (quantity == 0n) {
+        return Either.left(new AssetValueError(`${context}: zero quantity`))
+      }
+
+      if (!isQuantity(quantity)) {
+        return Either.left(
+          new AssetValueError(`${context}: quantity out of signed 128-bit bounds`)
+        )
+      }
+
+      if (quantity < 0n) {
+        negativeAmounts++
+      }
+
+      previousName = name
+    }
+
+    totalSize += tokens.length
+    maxInnerSize = Math.max(maxInnerSize, tokens.length)
+    previousPolicy = policy
+  }
+
+  return Either.right({
+    _tag: "AssetValue",
+    entries,
+    totalSize,
+    maxInnerSize,
+    negativeAmounts
+  })
+}
+
+export const emptyAssetValue: AssetValue = {
+  _tag: "AssetValue",
+  entries: [],
+  totalSize: 0,
+  maxInnerSize: 0,
+  negativeAmounts: 0
+}
+
+function normalizeAssetValue(
+  entries: readonly AssetValuePolicy[],
+  context: string
+): Either.Either<AssetValue, AssetValueError> {
+  const policies = new Map<string, { policy: Uint8Array; tokens: Map<string, AssetValueToken> }>()
+
+  for (const { policy, tokens } of entries) {
+    const policyHex = Encoding.encodeHex(policy)
+    let target = policies.get(policyHex)
+
+    if (!target) {
+      target = { policy, tokens: new Map() }
+      policies.set(policyHex, target)
+    }
+
+    for (const token of tokens) {
+      if (token.quantity != 0n) {
+        target.tokens.set(Encoding.encodeHex(token.name), token)
+      }
+    }
+  }
+
+  const normalized = globalThis.Array.from(policies.values())
+    .map(({ policy, tokens }) => ({
+      policy,
+      tokens: globalThis.Array.from(tokens.values()).sort((a, b) =>
+        compareBytes(a.name, b.name)
+      )
+    }))
+    .filter(({ tokens }) => tokens.length > 0)
+    .sort((a, b) => compareBytes(a.policy, b.policy))
+
+  return makeAssetValue(normalized, context)
+}
+
+export function assetValueMaxDepth(value: AssetValue): number {
+  const logSize = (size: number) =>
+    size == 0 ? 0 : Math.floor(Math.log2(size)) + 1
+
+  return logSize(value.entries.length) + logSize(value.maxInnerSize)
+}
+
+export function dataNodeCount(data: Data.Data): number {
+  if ("fields" in data) {
+    return 1 + data.fields.reduce((sum, field) => sum + dataNodeCount(field), 0)
+  } else if ("list" in data) {
+    return 1 + data.list.reduce((sum, item) => sum + dataNodeCount(item), 0)
+  } else if ("map" in data) {
+    return (
+      1 +
+      data.map.reduce(
+        (sum, { k, v }) => sum + dataNodeCount(k) + dataNodeCount(v),
+        0
+      )
+    )
+  } else {
+    return 1
+  }
+}
+
+export function lookupCoin(
+  policy: Uint8Array,
+  name: Uint8Array,
+  value: AssetValue
+): bigint {
+  if (
+    policy.length > MAX_ASSET_KEY_LENGTH ||
+    name.length > MAX_ASSET_KEY_LENGTH
+  ) {
+    return 0n
+  }
+
+  const policyEntry = value.entries.find(
+    (entry) => compareBytes(entry.policy, policy) == 0
+  )
+  const token = policyEntry?.tokens.find(
+    (token) => compareBytes(token.name, name) == 0
+  )
+
+  return token?.quantity ?? 0n
+}
+
+export function insertCoin(
+  policy: Uint8Array,
+  name: Uint8Array,
+  quantity: bigint,
+  value: AssetValue
+): Either.Either<AssetValue, AssetValueError> {
+  if (quantity == 0n) {
+    return normalizeAssetValue(
+      value.entries.map((entry) => ({
+        policy: entry.policy,
+        tokens:
+          compareBytes(entry.policy, policy) == 0
+            ? entry.tokens.filter((token) => compareBytes(token.name, name) != 0)
+            : entry.tokens
+      })),
+      "insertCoin"
+    )
+  }
+
+  if (policy.length > MAX_ASSET_KEY_LENGTH) {
+    return Either.left(new AssetValueError("insertCoin: invalid policy key"))
+  }
+
+  if (name.length > MAX_ASSET_KEY_LENGTH) {
+    return Either.left(new AssetValueError("insertCoin: invalid token key"))
+  }
+
+  if (!isQuantity(quantity)) {
+    return Either.left(
+      new AssetValueError("insertCoin: quantity out of signed 128-bit bounds")
+    )
+  }
+
+  const entries = value.entries.map((entry) => ({
+    policy: entry.policy,
+    tokens: entry.tokens.slice()
+  }))
+  let policyEntry = entries.find((entry) => compareBytes(entry.policy, policy) == 0)
+
+  if (!policyEntry) {
+    policyEntry = { policy, tokens: [] }
+    entries.push(policyEntry)
+  }
+
+  policyEntry.tokens = policyEntry.tokens.filter(
+    (token) => compareBytes(token.name, name) != 0
+  )
+  policyEntry.tokens.push({ name, quantity })
+
+  return normalizeAssetValue(entries, "insertCoin")
+}
+
+export function unionAssetValues(
+  a: AssetValue,
+  b: AssetValue
+): Either.Either<AssetValue, AssetValueError> {
+  const quantities = new Map<
+    string,
+    { policy: Uint8Array; name: Uint8Array; quantity: bigint }
+  >()
+
+  for (const value of [a, b]) {
+    for (const { policy, tokens } of value.entries) {
+      for (const { name, quantity } of tokens) {
+        const key = `${Encoding.encodeHex(policy)}:${Encoding.encodeHex(name)}`
+        const previous = quantities.get(key)
+        const combined = (previous?.quantity ?? 0n) + quantity
+
+        if (!isQuantity(combined)) {
+          return Either.left(
+            new AssetValueError(
+              "unionValue: quantity out of signed 128-bit bounds"
+            )
+          )
+        }
+
+        quantities.set(key, { policy, name, quantity: combined })
+      }
+    }
+  }
+
+  const grouped = new Map<
+    string,
+    { policy: Uint8Array; tokens: AssetValueToken[] }
+  >()
+
+  for (const { policy, name, quantity } of quantities.values()) {
+    const policyHex = Encoding.encodeHex(policy)
+    const entry = grouped.get(policyHex) ?? { policy, tokens: [] }
+    entry.tokens = entry.tokens.concat([{ name, quantity }])
+    grouped.set(policyHex, entry)
+  }
+
+  return normalizeAssetValue(
+    globalThis.Array.from(grouped.values()),
+    "unionValue"
+  )
+}
+
+export function assetValueContains(
+  container: AssetValue,
+  contained: AssetValue
+): Either.Either<boolean, AssetValueError> {
+  if (container.negativeAmounts > 0) {
+    return Either.left(
+      new AssetValueError("valueContains: first value contains negative amounts")
+    )
+  }
+
+  if (contained.negativeAmounts > 0) {
+    return Either.left(
+      new AssetValueError("valueContains: second value contains negative amounts")
+    )
+  }
+
+  if (container.totalSize < contained.totalSize) {
+    return Either.right(false)
+  }
+
+  return Either.right(
+    contained.entries.every(({ policy, tokens }) =>
+      tokens.every(
+        ({ name, quantity }) =>
+          lookupCoin(policy, name, container) >= quantity
+      )
+    )
+  )
+}
+
+export function assetValueToData(
+  value: AssetValue
+): Either.Either<Data.Data, AssetValueError> {
+  if (value.totalSize > MAX_VALUE_DATA_SIZE) {
+    return Either.left(
+      new AssetValueError(
+        `valueData: maximum input size (${MAX_VALUE_DATA_SIZE}) exceeded`
+      )
+    )
+  }
+
+  return Either.right({
+    map: value.entries.map(({ policy, tokens }) => ({
+      k: { bytes: policy },
+      v: {
+        map: tokens.map(({ name, quantity }) => ({
+          k: { bytes: name },
+          v: { int: quantity }
+        }))
+      }
+    }))
+  })
+}
+
+export function assetValueFromData(
+  data: Data.Data
+): Either.Either<AssetValue, AssetValueError> {
+  if (!("map" in data)) {
+    return Either.left(new AssetValueError("unValueData: non-Map constructor"))
+  }
+
+  const entries: AssetValuePolicy[] = []
+
+  for (const { k: policyData, v: tokensData } of data.map) {
+    if (!("bytes" in policyData)) {
+      return Either.left(new AssetValueError("unValueData: non-B constructor"))
+    }
+
+    if (!("map" in tokensData)) {
+      return Either.left(new AssetValueError("unValueData: non-Map constructor"))
+    }
+
+    const tokens: AssetValueToken[] = []
+
+    for (const { k: nameData, v: quantityData } of tokensData.map) {
+      if (!("bytes" in nameData)) {
+        return Either.left(new AssetValueError("unValueData: non-B constructor"))
+      }
+
+      if (!("int" in quantityData)) {
+        return Either.left(new AssetValueError("unValueData: non-I constructor"))
+      }
+
+      tokens.push({ name: nameData.bytes, quantity: quantityData.int })
+    }
+
+    entries.push({ policy: policyData.bytes, tokens })
+  }
+
+  return makeAssetValue(entries, "unValueData")
+}
+
+export function scaleAssetValue(
+  scalar: bigint,
+  value: AssetValue
+): Either.Either<AssetValue, AssetValueError> {
+  if (scalar == 0n) {
+    return Either.right(emptyAssetValue)
+  }
+
+  const entries = value.entries.map(({ policy, tokens }) => ({
+    policy,
+    tokens: tokens.map(({ name, quantity }) => ({
+      name,
+      quantity: scalar * quantity
+    }))
+  }))
+
+  return makeAssetValue(entries, "scaleValue")
 }
 
 export type Pair = {
@@ -114,6 +613,8 @@ export type Bls12_381_MlResult = Schema.Schema.Type<typeof Bls12_381_MlResult>
  * TODO: add Bls values
  */
 export type Value =
+  | Array
+  | AssetValue
   | Bool
   | ByteArray
   | Data$
@@ -130,6 +631,8 @@ export type Value =
  * TODO: add Bls values
  */
 export const Value = Schema.Union(
+  Array,
+  AssetValue,
   Bool,
   ByteArray,
   Data$,
@@ -144,7 +647,31 @@ export const Value = Schema.Union(
 )
 
 export function flatSize(v: Value): number {
-  if (typeof v == "boolean") {
+  if (isArray(v)) {
+    const nItemTypeBits = v.itemType.length
+    return (
+      10 +
+      nItemTypeBits +
+      v.items.reduce((prev, item) => flatSize(item) - nItemTypeBits + prev, 0)
+    )
+  } else if (isAssetValue(v)) {
+    let size = 5
+
+    for (const { policy, tokens } of v.entries) {
+      size += 1 + Flat.bytesSize(policy.length) - 4 + 1
+
+      for (const { name, quantity } of tokens) {
+        size +=
+          1 +
+          Flat.bytesSize(name.length) -
+          4 +
+          Flat.intSize(quantity) -
+          4
+      }
+    }
+
+    return size
+  } else if (typeof v == "boolean") {
     return 5
   } else if (v === null) {
     return 4
@@ -180,7 +707,11 @@ export function flatSize(v: Value): number {
 }
 
 export function memSize(v: Value): number {
-  if (typeof v == "boolean" || v === null) {
+  if (isArray(v)) {
+    return v.items.length
+  } else if (isAssetValue(v)) {
+    return v.totalSize
+  } else if (typeof v == "boolean" || v === null) {
     return 1
   } else if (v instanceof Uint8Array) {
     return Data.memSizeOfByteArray(v)
@@ -216,7 +747,25 @@ export function memSize(v: Value): number {
 export const toFlat =
   (w: Flat.Writer) =>
   (v: Value): void => {
-    if (typeof v == "boolean") {
+    if (isArray(v)) {
+      v.items.forEach((item) => {
+        w.writeListCons()
+        toFlat(w)(item)
+      })
+      w.writeListNil()
+    } else if (isAssetValue(v)) {
+      v.entries.forEach(({ policy, tokens }) => {
+        w.writeListCons()
+        w.writeBytes(toArray(policy))
+        tokens.forEach(({ name, quantity }) => {
+          w.writeListCons()
+          w.writeBytes(toArray(name))
+          w.writeInt(ZigZag.toUnsigned(quantity))
+        })
+        w.writeListNil()
+      })
+      w.writeListNil()
+    } else if (typeof v == "boolean") {
       w.writeBool(v)
     } else if (v === null) {
       // doesn't do anything, handled by type bits
@@ -286,6 +835,7 @@ const makeTypedDecoder = (
         return () => Either.right(r.readBool())
       case 5:
       case 6:
+      case 12:
         return yield* Either.left(
           new Error("unexpected type tag without type application")
         )
@@ -301,6 +851,9 @@ const makeTypedDecoder = (
         switch (containerType) {
           case 5: {
             return yield* makeTypedListDecoder(r, typeList)
+          }
+          case 12: {
+            return yield* makeTypedArrayDecoder(r, typeList)
           }
           case 7: {
             const nestedContainerType = typeList.shift()
@@ -353,6 +906,20 @@ const makeTypedDecoder = (
           )
       case 11:
         return () => decodeMlResult(r.readBytes())
+      case 13:
+        return () => {
+          const entries = r.readList(() => {
+            const policy = toUint8Array(r.readBytes())
+            const tokens = r.readList(() => ({
+              name: toUint8Array(r.readBytes()),
+              quantity: ZigZag.toSigned(r.readInt())
+            }))
+
+            return { policy, tokens }
+          })
+
+          return makeAssetValue(entries, "Value Flat decoder")
+        }
       default:
         return yield* Either.left(
           new Error(`unhandled value type ${type.toString()}`)
@@ -395,6 +962,42 @@ function makeTypedListDecoder(
     return Either.right({ items, itemType })
   })
 }
+
+function makeTypedArrayDecoder(
+  r: Flat.Reader,
+  itemTypeList: number[]
+): Either.Either<ValueDecoder, TypeDecodingError> {
+  const itemTypeParts = Either.all(
+    itemTypeList.map((x) => Bits.fromByte(x, 4, false))
+  )
+
+  if (Either.isLeft(itemTypeParts)) {
+    return Either.left(itemTypeParts.left)
+  }
+
+  const itemType = itemTypeParts.right.join("1") as Type.Type
+  const itemDecoder = makeTypedDecoder(r, itemTypeList)
+
+  if (Either.isLeft(itemDecoder)) {
+    return Either.left(itemDecoder.left)
+  }
+
+  return Either.right(() => {
+    const items: Value[] = []
+
+    while (r.readBool()) {
+      const item = itemDecoder.right()
+
+      if (Either.isLeft(item)) {
+        return Either.left(item.left)
+      }
+
+      items.push(item.right)
+    }
+
+    return Either.right({ _tag: "Array", items, itemType })
+  })
+}
 /**
  * Mutates the Flat.Reader
  * Takes the type bits into account
@@ -419,7 +1022,21 @@ export const decode = (r: Flat.Reader): Either.Either<Value, Error> =>
  * @returns
  */
 export function toString(v: Value): string {
-  if (typeof v == "boolean") {
+  if (isArray(v)) {
+    return `[${v.items.map(toString).join(", ")}]`
+  } else if (isAssetValue(v)) {
+    return `[${v.entries
+      .map(
+        ({ policy, tokens }) =>
+          `(#${Encoding.encodeHex(policy)}, [${tokens
+            .map(
+              ({ name, quantity }) =>
+                `(#${Encoding.encodeHex(name)}, ${quantity.toString()})`
+            )
+            .join(", ")}])`
+      )
+      .join(", ")}]`
+  } else if (typeof v == "boolean") {
     return v ? "true" : "false"
   } else if (v === null) {
     return "()"
@@ -453,7 +1070,11 @@ export function toString(v: Value): string {
 }
 
 export function toType(v: Value): Type.Type {
-  if (typeof v == "boolean") {
+  if (isArray(v)) {
+    return Type.Array(v.itemType)
+  } else if (isAssetValue(v)) {
+    return Type.Value
+  } else if (typeof v == "boolean") {
     return Type.Bool
   } else if (v === null) {
     return Type.Unit

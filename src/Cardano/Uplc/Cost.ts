@@ -1,4 +1,4 @@
-import { Either, Option, Schema } from "effect"
+import { Either, Schema } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import type { Builtin } from "./Builtins.js"
@@ -23,10 +23,10 @@ export type Breakdown = {
   [name: string]: Cost & { count: number }
 }
 
-const Param = Schema.Number.pipe(Schema.positive(), Schema.int())
+const Param = Schema.Number.pipe(Schema.int())
 
 /**
- * V1 has 166 cost-params, V2 has 175 cost-params, V3 has 251 cost-params
+ * V1 has 166 cost-params, V2 has 175 cost-params, and Van Rossem V3 has 350.
  */
 const Params = Schema.Array(Param).pipe(Schema.minItems(166))
 
@@ -46,13 +46,36 @@ export interface Model {
   readonly builtins: Record<string, (argSizes: number[]) => Cost>
 }
 
-function getParamOrThrow(params: Params, index: number): bigint {
-  const x = Option.fromNullable(params[index]).pipe(Option.getOrThrow)
+const MISSING_PARAM = BigInt(Number.MAX_SAFE_INTEGER)
 
-  return BigInt(x)
+function getParamOrThrow(params: Params, index: number): bigint {
+  const x = params[index]
+
+  // Ledger nodes fill missing append-only parameters with a prohibitive value.
+  // Keep older V3 parameter vectors usable for builtins that predate the suffix.
+  return x === undefined ? MISSING_PARAM : BigInt(x)
 }
 
-export function makeModel(params: Params, builtins: readonly Builtin[]): Model {
+export function makeModel(
+  params: Params,
+  builtins: readonly (Builtin | undefined)[]
+): Model {
+  const builtinCosts: Record<string, (argSizes: number[]) => Cost> = {}
+
+  for (const b of builtins) {
+    if (!b) {
+      continue
+    }
+
+    const cpuModel = b.cpuModel(params)
+    const memModel = b.memModel(params)
+
+    builtinCosts[b.name] = (argSizes: number[]) => ({
+      cpu: cpuModel(argSizes),
+      mem: memModel(argSizes)
+    })
+  }
+
   return {
     applyTerm: {
       cpu: getParamOrThrow(params, 17),
@@ -94,19 +117,7 @@ export function makeModel(params: Params, builtins: readonly Builtin[]): Model {
       cpu: BigInt(params[195] ?? 0), // fall back to zero so we can also use this function for v1 and v2
       mem: BigInt(params[196] ?? 0)
     },
-    builtins: Object.fromEntries(
-      builtins.map((b: Builtin) => {
-        const cpuModel = b.cpuModel(params)
-        const memModel = b.memModel(params)
-
-        const calc = (argSizes: number[]) => ({
-          cpu: cpuModel(argSizes),
-          mem: memModel(argSizes)
-        })
-
-        return [b.name, calc]
-      })
-    )
+    builtins: builtinCosts
   }
 }
 
@@ -245,6 +256,18 @@ export const Third: Function$ = (_params: Params) => {
   }
 }
 
+export const Fourth: Function$ = (_params: Params) => {
+  return (argSizes: number[]) => {
+    if (argSizes.length < 4) {
+      throw new Error(
+        `'Fourth' model expected at least four args, got ${argSizes.length}`
+      )
+    }
+
+    return BigInt(argSizes[3])
+  }
+}
+
 export const AtLeast =
   (minimumId: number) =>
   (makeX: Function$): Function$ =>
@@ -303,6 +326,47 @@ export const QuadXY =
       const y = BigInt(argSizes[1])
 
       return c00 + c10 * x + c01 * y + c20 * x * x + c11 * x * y + c02 * y * y
+    }
+  }
+
+export const QuadX =
+  (c0Id: number, c1Id: number, c2Id: number): Function$ =>
+  (params: Params) => {
+    const c0 = getParamOrThrow(params, c0Id)
+    const c1 = getParamOrThrow(params, c1Id)
+    const c2 = getParamOrThrow(params, c2Id)
+
+    return (argSizes: number[]) => {
+      const x = BigInt(argSizes[0])
+      return c0 + c1 * x + c2 * x * x
+    }
+  }
+
+export const LinearXY =
+  (interceptId: number, slopeXId: number, slopeYId: number): Function$ =>
+  (params: Params) => {
+    const intercept = getParamOrThrow(params, interceptId)
+    const slopeX = getParamOrThrow(params, slopeXId)
+    const slopeY = getParamOrThrow(params, slopeYId)
+
+    return (argSizes: number[]) =>
+      intercept +
+      slopeX * BigInt(argSizes[0]) +
+      slopeY * BigInt(argSizes[1])
+  }
+
+export const InteractionXY =
+  (c00Id: number, c10Id: number, c01Id: number, c11Id: number): Function$ =>
+  (params: Params) => {
+    const c00 = getParamOrThrow(params, c00Id)
+    const c10 = getParamOrThrow(params, c10Id)
+    const c01 = getParamOrThrow(params, c01Id)
+    const c11 = getParamOrThrow(params, c11Id)
+
+    return (argSizes: number[]) => {
+      const x = BigInt(argSizes[0])
+      const y = BigInt(argSizes[1])
+      return c00 + c10 * x + c01 * y + c11 * x * y
     }
   }
 
@@ -1341,3 +1405,108 @@ export const PARAMS_V3_CONWAY: number[] = [
   0, // 249: byteStringToInteger-memory-arguments-intercept
   1 // 250: byteStringToInteger-memory-arguments-slope
 ]
+
+/** Plutus V3 parameters through protocol version 11 (Van Rossem). */
+export const PARAMS_V3_VAN_ROSSEM: number[] = PARAMS_V3_CONWAY.concat([
+  100181, // 251: andByteString-cpu-arguments-intercept
+  726, // 252: andByteString-cpu-arguments-slope1
+  719, // 253: andByteString-cpu-arguments-slope2
+  0, // 254: andByteString-memory-arguments-intercept
+  1, // 255: andByteString-memory-arguments-slope
+  100181, // 256: orByteString-cpu-arguments-intercept
+  726, // 257: orByteString-cpu-arguments-slope1
+  719, // 258: orByteString-cpu-arguments-slope2
+  0, // 259: orByteString-memory-arguments-intercept
+  1, // 260: orByteString-memory-arguments-slope
+  100181, // 261: xorByteString-cpu-arguments-intercept
+  726, // 262: xorByteString-cpu-arguments-slope1
+  719, // 263: xorByteString-cpu-arguments-slope2
+  0, // 264: xorByteString-memory-arguments-intercept
+  1, // 265: xorByteString-memory-arguments-slope
+  107878, // 266: complementByteString-cpu-arguments-intercept
+  680, // 267: complementByteString-cpu-arguments-slope
+  0, // 268: complementByteString-memory-arguments-intercept
+  1, // 269: complementByteString-memory-arguments-slope
+  95336, // 270: readBit-cpu-arguments
+  1, // 271: readBit-memory-arguments
+  281145, // 272: writeBits-cpu-arguments-intercept
+  18848, // 273: writeBits-cpu-arguments-slope
+  0, // 274: writeBits-memory-arguments-intercept
+  1, // 275: writeBits-memory-arguments-slope
+  180194, // 276: replicateByte-cpu-arguments-intercept
+  159, // 277: replicateByte-cpu-arguments-slope
+  1, // 278: replicateByte-memory-arguments-intercept
+  1, // 279: replicateByte-memory-arguments-slope
+  158519, // 280: shiftByteString-cpu-arguments-intercept
+  8942, // 281: shiftByteString-cpu-arguments-slope
+  0, // 282: shiftByteString-memory-arguments-intercept
+  1, // 283: shiftByteString-memory-arguments-slope
+  159378, // 284: rotateByteString-cpu-arguments-intercept
+  8813, // 285: rotateByteString-cpu-arguments-slope
+  0, // 286: rotateByteString-memory-arguments-intercept
+  1, // 287: rotateByteString-memory-arguments-slope
+  107490, // 288: countSetBits-cpu-arguments-intercept
+  3298, // 289: countSetBits-cpu-arguments-slope
+  1, // 290: countSetBits-memory-arguments
+  106057, // 291: findFirstSetBit-cpu-arguments-intercept
+  655, // 292: findFirstSetBit-cpu-arguments-slope
+  1, // 293: findFirstSetBit-memory-arguments
+  1964219, // 294: ripemd_160-cpu-arguments-intercept
+  24520, // 295: ripemd_160-cpu-arguments-slope
+  3, // 296: ripemd_160-memory-arguments
+  607153, // 297: expModInteger-cpu-arguments-coefficient00
+  231697, // 298: expModInteger-cpu-arguments-coefficient11
+  53144, // 299: expModInteger-cpu-arguments-coefficient12
+  0, // 300: expModInteger-memory-arguments-intercept
+  1, // 301: expModInteger-memory-arguments-slope
+  116711, // 302: dropList-cpu-arguments-intercept
+  1957, // 303: dropList-cpu-arguments-slope
+  4, // 304: dropList-memory-arguments
+  231883, // 305: lengthOfArray-cpu-arguments
+  10, // 306: lengthOfArray-memory-arguments
+  1000, // 307: listToArray-cpu-arguments-intercept
+  24838, // 308: listToArray-cpu-arguments-slope
+  7, // 309: listToArray-memory-arguments-intercept
+  1, // 310: listToArray-memory-arguments-slope
+  232010, // 311: indexArray-cpu-arguments
+  32, // 312: indexArray-memory-arguments
+  321837444, // 313: bls12_381_G1_multiScalarMul-cpu-arguments-intercept
+  25087669, // 314: bls12_381_G1_multiScalarMul-cpu-arguments-slope
+  18, // 315: bls12_381_G1_multiScalarMul-memory-arguments
+  617887431, // 316: bls12_381_G2_multiScalarMul-cpu-arguments-intercept
+  67302824, // 317: bls12_381_G2_multiScalarMul-cpu-arguments-slope
+  36, // 318: bls12_381_G2_multiScalarMul-memory-arguments
+  356924, // 319: insertCoin-cpu-arguments-intercept
+  18413, // 320: insertCoin-cpu-arguments-slope
+  45, // 321: insertCoin-memory-arguments-intercept
+  21, // 322: insertCoin-memory-arguments-slope
+  219951, // 323: lookupCoin-cpu-arguments-intercept
+  9444, // 324: lookupCoin-cpu-arguments-slope
+  1, // 325: lookupCoin-memory-arguments
+  1000, // 326: unionValue-cpu-arguments-c00
+  172116, // 327: unionValue-cpu-arguments-c10
+  183150, // 328: unionValue-cpu-arguments-c01
+  6, // 329: unionValue-cpu-arguments-c11
+  24, // 330: unionValue-memory-arguments-intercept
+  21, // 331: unionValue-memory-arguments-slope
+  213283, // 332: valueContains-cpu-arguments-constant
+  618401, // 333: valueContains-cpu-arguments-model-arguments-intercept
+  1998, // 334: valueContains-cpu-arguments-model-arguments-slope1
+  28258, // 335: valueContains-cpu-arguments-model-arguments-slope2
+  1, // 336: valueContains-memory-arguments
+  1000, // 337: valueData-cpu-arguments-intercept
+  38159, // 338: valueData-cpu-arguments-slope
+  2, // 339: valueData-memory-arguments-intercept
+  22, // 340: valueData-memory-arguments-slope
+  1000, // 341: unValueData-cpu-arguments-c0
+  95933, // 342: unValueData-cpu-arguments-c1
+  1, // 343: unValueData-cpu-arguments-c2
+  1, // 344: unValueData-memory-arguments-intercept
+  11, // 345: unValueData-memory-arguments-slope
+  1000, // 346: scaleValue-cpu-arguments-intercept
+  277577, // 347: scaleValue-cpu-arguments-slope
+  12, // 348: scaleValue-memory-arguments-intercept
+  21 // 349: scaleValue-memory-arguments-slope
+])
+
+export const PARAMS_V3_LATEST = PARAMS_V3_VAN_ROSSEM

@@ -34,12 +34,20 @@ export const Bls12_381_G2Element = "1010" as Type
 
 export const Bls12_381_MlResult = "1011" as Type
 
+export const Value = "1101" as Type
+
 const ContainerHead = "0111" as Type
 
 const ListHead = "0101" as const
 
 export function List(item: Type): Type {
   return [ContainerHead, ListHead, item].join("1") as Type
+}
+
+const ArrayHead = "1100" as const
+
+export function Array(item: Type): Type {
+  return [ContainerHead, ArrayHead, item].join("1") as Type
 }
 
 const PairHead = "0110" as const
@@ -99,6 +107,9 @@ export function toString(t: Type): string {
       case Bls12_381_MlResult:
         stack.push("bls12_381_mlresult")
         break
+      case Value:
+        stack.push("value")
+        break
       case ContainerHead: {
         b = popBits()
 
@@ -115,6 +126,9 @@ export function toString(t: Type): string {
           }
           case ListHead:
             stack.push("list")
+            break
+          case ArrayHead:
+            stack.push("array")
             break
           default:
             throw new Error(`invalid Uplc.Type ${t}`)
@@ -140,10 +154,15 @@ export function toString(t: Type): string {
       case "bls12_381_G1_element":
       case "bls12_381_G2_element":
       case "bls12_381_mlresult":
+      case "value":
         return [head, tail]
       case "list": {
         const [item, rest] = stackToString(tail)
         return [`(list ${item})`, rest]
+      }
+      case "array": {
+        const [item, rest] = stackToString(tail)
+        return [`(array ${item})`, rest]
       }
       case "pair": {
         const [first, rest1] = stackToString(tail)
