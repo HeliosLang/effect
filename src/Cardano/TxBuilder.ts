@@ -1216,10 +1216,6 @@ export const build =
        */
       const { firstValidSlot, lastValidSlot } = yield* buildValidityTimeRange
 
-      yield* Console.log(
-        `Built validatity slots: ${firstValidSlot}:${lastValidSlot}`
-      )
-
       /**
        * Make sure the outputs contain enough lovelace
        */
@@ -1272,20 +1268,12 @@ export const build =
         metadata
       }
 
-      yield* Console.log("validating outputs...")
-      for (const output of outputs) {
-        yield* Console.log(`Output lovelace: ${output.assets[""]?.toString()}`)
-      }
       yield* Tx.validateOutputs(true)(tx)
-
-      yield* Console.log(`Initialized tx`)
 
       /**
        * The redeemer indices depend on some tx body fields, so are initialized after the init tx is created
        */
       tx = yield* buildRedeemersWithoutCost(tx)
-
-      yield* Console.log(`Built redeemers without cost`)
 
       tx = yield* convergeTx(tx)
       tx = yield* convergeCollateral(tx)
@@ -1354,10 +1342,6 @@ const buildNonChangeOutputs = Effect.gen(function* () {
 
     // iterate, because including lovelace value requires more lovelace itself
     while (lovelace > (output.assets[""] ?? 0n)) {
-      yield* Console.log(
-        `Updated output ${i} to contain ${lovelace} lovelace (${"" in output.assets ? `contained only ${output.assets[""]} before` : `didn't contain any lovelace before`})`
-      )
-
       output = {
         ...output,
         assets: {
@@ -1400,8 +1384,6 @@ const selectNetworkManagedCollateralInputs = Effect.gen(function* () {
 
 const convergeTx = (tx: Tx.Tx) =>
   Effect.gen(function* () {
-    yield* Console.log(`Start loop`)
-
     let previousFingerprint = ""
 
     while (tx.body.fee < (yield* Tx.minFee(tx))) {
@@ -1415,25 +1397,14 @@ const convergeTx = (tx: Tx.Tx) =>
 
       previousFingerprint = fingerprint
 
-      yield* Console.log(`Updating fee`)
       tx = yield* updateFee(tx)
-
-      yield* Console.log(`Updated fee`)
 
       tx = yield* balanceTx(tx)
 
-      yield* Console.log(`Balanced tx`)
-
       tx = yield* buildRedeemersWithCost(tx)
 
-      yield* Console.log(`Built redeemers with cost`)
-
       tx = yield* updateScriptDataHash(tx)
-
-      yield* Console.log(`Updated script hash`)
     }
-
-    yield* Console.log(`End loop`)
 
     return tx
   })
@@ -1722,8 +1693,6 @@ const buildRedeemersWithCost = (tx: Tx.Tx) =>
      */
     tx = yield* buildRedeemersWithoutCost(tx)
 
-    yield* Console.log("rebuilt redeemers without cost")
-
     /**
      * Now calculate the cost of each redeemer
      */
@@ -1774,8 +1743,6 @@ const profileRedeemer =
   (b: TxBuilder, tx: Tx.Tx) =>
   (vh: ValidatorHash.ValidatorHash, redeemerIndex: number) =>
     Effect.gen(function* () {
-      yield* Console.log(`Profiling redeemer of ${vh}`)
-
       const script = getUplcScript(b, vh)
 
       const args: Uplc.Value.Value[] = yield* ScriptContext.makeArgs(
@@ -1786,10 +1753,7 @@ const profileRedeemer =
 
       const costModel = yield* Network.Params.costModel(script.version)
 
-      yield* Console.log(`Evaluating script`)
       const profile = yield* Uplc.Script.eval(script, args, costModel)
-
-      yield* Console.log(`Done evaluating script`)
 
       if (profile.value._tag == "Left") {
         yield* Console.log(profile.value.left)
@@ -1804,8 +1768,6 @@ const profileRedeemer =
             yield* Console.log(arg)
           }
         }
-
-        yield* Console.log(``)
 
         // TODO: return a RuntimeError with nice stack trace
         return yield* Effect.fail(new Error(profile.value.left.error))
@@ -1852,8 +1814,6 @@ const selectCoinsForBalancing = CoinSelection.smallestFirst({
 
 const balanceTx = (tx: Tx.Tx) =>
   Effect.gen(function* () {
-    yield* Console.log("Balancing tx...")
-
     const balancingWallet = yield* BalancingWallet
     const changeAddress = yield* balancingWallet.changeAddress
     const spareUTxOs = yield* balancingWallet.utxos
@@ -1892,7 +1852,6 @@ const balanceTx = (tx: Tx.Tx) =>
     const mintedAssets = tx.body.minted
     const depositAssets = yield* certificateDepositBalance(tx.body.dcerts)
 
-    yield* Console.log("Summing assets...")
     let net = Assets.sum(
       inputAssets,
       mintedAssets,
@@ -1903,7 +1862,6 @@ const balanceTx = (tx: Tx.Tx) =>
 
     const selectAndAddInputs = (amount: Assets.Assets) =>
       Effect.gen(function* () {
-        yield* Console.log("Selecting coins...")
         const candidates = UTxO.difference(
           spareUTxOs ?? [],
           tx.body.inputs.concat(tx.body.refInputs)
