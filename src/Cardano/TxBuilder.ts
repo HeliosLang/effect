@@ -839,7 +839,9 @@ function addCertifyingRedeemer(
 }
 
 function hasCertifyingRedeemer(b: TxBuilder, dcert: DCert.DCert): boolean {
-  return b.dcerts.some((d) => DCert.equals(d, dcert))
+  return b.certifyingRedeemers.some(({ dcert: existing }) =>
+    DCert.equals(existing, dcert)
+  )
 }
 
 type AddMintingRedeemerOptions = {
