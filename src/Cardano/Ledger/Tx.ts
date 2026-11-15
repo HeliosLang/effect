@@ -662,6 +662,7 @@ const collectRequiredSignerHashes = (
       case "Registration":
       case "Deregistration":
       case "Delegation":
+      case "RegistrationAndVoteDelegation":
         addPubKeyCredentialSigner(set, dcert.credential)
         break
       case "RegisterPool":
@@ -1041,9 +1042,11 @@ const validateConservation = (tx: Tx) =>
       (prev, dcert) =>
         dcert._tag == "Deregistration"
           ? Assets.add(prev, { "": BigInt(p.stakeAddrDeposit) })
-          : dcert._tag == "Registration"
-            ? Assets.subtract(prev, { "": BigInt(p.stakeAddrDeposit) })
-            : prev,
+          : dcert._tag == "RegistrationAndVoteDelegation"
+            ? Assets.subtract(prev, { "": dcert.deposit })
+            : dcert._tag == "Registration"
+              ? Assets.subtract(prev, { "": BigInt(p.stakeAddrDeposit) })
+              : prev,
       sum
     )
     sum = Assets.subtract(sum, { "": tx.body.fee })

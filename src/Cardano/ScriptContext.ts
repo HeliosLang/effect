@@ -9,7 +9,10 @@ import {
   type Assets,
   nonAdaPolicies
 } from "./Ledger/Assets.js"
-import { FromUplcData as DCertFromUplcData } from "./Ledger/DCert.js"
+import {
+  FromUplcData as DCertFromUplcData,
+  FromUplcDataV3 as DCertFromUplcDataV3
+} from "./Ledger/DCert.js"
 import { FromUplcData as PubKeyHashFromUplcData } from "./Ledger/PubKeyHash.js"
 import { Redeemer } from "./Ledger/Redeemer.js"
 import {
@@ -130,7 +133,7 @@ export const TxInfoV3 = Data.EnumVariant(0, {
   outputs: Data.Array(TxOutputFromUplcData),
   fee: LovelaceFromData,
   minted: AssetsFromUplcData(true),
-  dcerts: Data.Array(DCertFromUplcData),
+  dcerts: Data.Array(DCertFromUplcDataV3),
   withdrawals: Data.PairArray(CredentialFromUplcData, Data.BigInt),
   validityTimeRange: ValiditySlotRange,
   signers: Data.Array(PubKeyHashFromUplcData),
@@ -220,14 +223,14 @@ export const PurposeV3 = Schema.transformOrFail(
       policy: MintingPolicyFromUplcData
     },
     Spending: {
-      ref: UTxORefFromUplcDataV3,
-      datum: Data.Option(Data.Data)
+      ref: UTxORefFromUplcDataV3
     },
     Rewarding: {
       credential: CredentialFromUplcData
     },
     Certifying: {
-      dcert: DCertFromUplcData
+      index: Data.BigInt,
+      dcert: DCertFromUplcDataV3
     }
   }),
   Schema.typeSchema(Redeemer),
@@ -253,8 +256,7 @@ export const PurposeV3 = Schema.transformOrFail(
             case "Spending": {
               return {
                 _tag: "Spending" as const,
-                ref: tx.body.inputs[redeemer.inputIndex].ref,
-                datum: Option.fromNullable(inputDatum(redeemer.inputIndex)(tx))
+                ref: tx.body.inputs[redeemer.inputIndex].ref
               }
             }
             case "Rewarding":
@@ -267,6 +269,73 @@ export const PurposeV3 = Schema.transformOrFail(
             case "Certifying":
               return {
                 _tag: "Certifying" as const,
+                index: BigInt(redeemer.dcertIndex),
+                dcert: tx.body.dcerts[redeemer.dcertIndex]
+              }
+          }
+        })
+      )
+  }
+)
+
+/**
+ * ScriptInfo differs from ScriptPurpose only for spending, where it also
+ * carries the resolved datum.
+ */
+export const ScriptInfoV3 = Schema.transformOrFail(
+  Data.Enum({
+    Minting: {
+      policy: MintingPolicyFromUplcData
+    },
+    Spending: {
+      ref: UTxORefFromUplcDataV3,
+      datum: Data.Option(Data.Data)
+    },
+    Rewarding: {
+      credential: CredentialFromUplcData
+    },
+    Certifying: {
+      index: Data.BigInt,
+      dcert: DCertFromUplcDataV3
+    }
+  }),
+  Schema.typeSchema(Redeemer),
+  {
+    strict: true,
+    decode: (purpose, _, ast) =>
+      ParseResult.fail(
+        new ParseResult.Forbidden(
+          ast,
+          purpose,
+          "Can't decode script info into redeemer."
+        )
+      ),
+    encode: (redeemer: Redeemer) =>
+      CurrentTx.pipe(
+        Effect.map((tx) => {
+          switch (redeemer._tag) {
+            case "Minting":
+              return {
+                _tag: "Minting" as const,
+                policy: nonAdaPolicies(tx.body.minted)[redeemer.policyIndex]
+              }
+            case "Spending":
+              return {
+                _tag: "Spending" as const,
+                ref: tx.body.inputs[redeemer.inputIndex].ref,
+                datum: Option.fromNullable(inputDatum(redeemer.inputIndex)(tx))
+              }
+            case "Rewarding":
+              return {
+                _tag: "Rewarding" as const,
+                credential: rewardAddressCredential(
+                  tx.body.withdrawals[redeemer.withdrawalIndex][0]
+                )
+              }
+            case "Certifying":
+              return {
+                _tag: "Certifying" as const,
+                index: BigInt(redeemer.dcertIndex),
                 dcert: tx.body.dcerts[redeemer.dcertIndex]
               }
           }
@@ -339,7 +408,9 @@ const makeArgsV3 = (tx: Tx, redeemerIndex: number) =>
       tx.witnesses.redeemers.map((r) => Schema.encode(PurposeV3)(r))
     ).pipe(Effect.provideService(CurrentTx, tx))
 
-    const purpose = purposes[redeemerIndex]
+    const scriptInfo = yield* Schema.encode(ScriptInfoV3)(redeemer).pipe(
+      Effect.provideService(CurrentTx, tx)
+    )
 
     const txInfo = yield* Schema.encode(TxInfoV3)({
       inputs: tx.body.inputs,
@@ -369,6 +440,6 @@ const makeArgsV3 = (tx: Tx, redeemerIndex: number) =>
     })
 
     return [
-      { data: Data.makeConstrData(0, [txInfo, redeemer.data, purpose]) }
+      { data: Data.makeConstrData(0, [txInfo, redeemer.data, scriptInfo]) }
     ] satisfies Value.Value[]
   })

@@ -231,8 +231,10 @@ describe("can balance Tx", () => {
 
     const scripts: Ledger.NativeScript.NativeScript[] = [
       { type: "before", slot: 1 },
-      { type: "before", slot: 2 }
+      { type: "before", slot: 2 },
+      { type: "after", slot: 0 }
     ]
+    const explicitDeposit = 3_000_000n
 
     const program = Effect.gen(function* () {
       const tx: Ledger.Tx.Tx = yield* TxBuilder.start.pipe(
@@ -244,6 +246,16 @@ describe("can balance Tx", () => {
           _tag: "Validator",
           hash: Ledger.NativeScript.hash(scripts[1])
         }),
+        TxBuilder.attachScriptEffect(scripts[2]),
+        TxBuilder.validFromSlotEffect(0),
+        TxBuilder.registerAndDelegateVoteEffect(
+          {
+            _tag: "Validator",
+            hash: Ledger.NativeScript.hash(scripts[2])
+          },
+          Ledger.DRep.alwaysAbstain,
+          explicitDeposit
+        ),
         Effect.flatMap(TxBuilder.build())
       )
 
@@ -252,7 +264,8 @@ describe("can balance Tx", () => {
       const inputLovelace = Ledger.UTxO.sumAssets(...tx.body.inputs)[""] ?? 0n
       const outputLovelace =
         Ledger.TxOutput.sumAssets(...tx.body.outputs)[""] ?? 0n
-      const registrationDeposits = 2n * BigInt(testParams.stakeAddrDeposit)
+      const registrationDeposits =
+        2n * BigInt(testParams.stakeAddrDeposit) + explicitDeposit
 
       expect(inputLovelace - outputLovelace - tx.body.fee).toEqual(
         registrationDeposits

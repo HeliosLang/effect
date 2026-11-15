@@ -49,7 +49,9 @@ describe("Cardano.Wallet.Phrase()", () => {
     expect(Buffer.from(signature.right.payload).toString("hex")).toBe(
       "48656c6c6f20576f726c64"
     )
-    expect(() => Cose.Sign1.verify(signature.right, key)).not.toThrow()
+    expect(() =>
+      Effect.runSync(Cose.Sign1.verify(signature.right, key))
+    ).not.toThrow()
   })
 
   it("rejects signing for a different spending credential", () => {

@@ -23,6 +23,14 @@ export class InvalidAddress extends Data.TaggedError(
   }
 }
 
+export class InvalidSignature extends Data.TaggedError(
+  "Cardano.Cose.Sign1.InvalidSignature"
+)<{ message: string }> {
+  constructor() {
+    super({ message: "Invalid COSE Sign1 Ed25519 signature" })
+  }
+}
+
 export class SignerMismatch extends Data.TaggedError(
   "Cardano.Cose.Sign1.SignerMismatch"
 )<{ message: string }> {
@@ -180,11 +188,15 @@ export function encode(sign1: Sign1): number[] {
 
 export const verify = (sign1: Sign1, pubKey: PubKey.PubKey) =>
   Effect.gen(function* () {
-    yield* Ed25519.verify(
+    const valid = yield* Ed25519.verify(
       sign1.bytes,
       Uint8Array.from(sigStructure(sign1.address, sign1.payload, sign1.kid)),
       PubKey.bytes(pubKey)
     )
+
+    if (!valid) {
+      return yield* Effect.fail(new InvalidSignature())
+    }
 
     const userId = PubKey.hash(pubKey)
     const spendingCredential = Address.spendingCredential(sign1.address)

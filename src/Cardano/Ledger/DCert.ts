@@ -1,8 +1,9 @@
-import { Either, Schema } from "effect"
+import { Effect, Either, ParseResult, Schema, SchemaAST } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as Data from "../Uplc/Data.js"
 import * as Credential from "./Credential.js"
+import * as DRep from "./DRep.js"
 import * as PubKeyHash from "./PubKeyHash.js"
 import * as ValidatorHash from "./ValidatorHash.js"
 
@@ -20,6 +21,13 @@ export type Delegation = {
   _tag: "Delegation"
   credential: Credential.Credential
   poolId: PubKeyHash.PubKeyHash
+}
+
+export type RegistrationAndVoteDelegation = {
+  _tag: "RegistrationAndVoteDelegation"
+  credential: Credential.Credential
+  drep: DRep.DRep
+  deposit: bigint
 }
 
 export type RegisterPool = {
@@ -44,10 +52,11 @@ export type DCert =
   | Registration
   | Deregistration
   | Delegation
+  | RegistrationAndVoteDelegation
   | RegisterPool
   | RetirePool
 
-export const FromUplcData: Schema.Schema<DCert, Data.Data> = Data.Enum({
+export const FromUplcData = Data.Enum({
   Registration: {
     credential: Credential.FromUplcData
   },
@@ -69,7 +78,173 @@ export const FromUplcData: Schema.Schema<DCert, Data.Data> = Data.Enum({
     poolId: PubKeyHash.FromUplcData,
     epoch: Data.Int
   }
-})
+}) as Schema.Schema<DCert, Data.Data>
+
+const decodeV3 = (
+  data: Data.Data,
+  ast: SchemaAST.AST
+): Effect.Effect<DCert, ParseResult.ParseIssue> =>
+  Effect.gen(function* () {
+    if (!("fields" in data)) {
+      return yield* ParseResult.fail(
+        new ParseResult.Unexpected(data, "expected TxCert ConstrData")
+      )
+    }
+
+    const field = (index: number): Data.Data => {
+      return data.fields[index] ?? data
+    }
+
+    switch (data.constructor) {
+      case 0:
+        return {
+          _tag: "Registration" as const,
+          credential: yield* Schema.decodeUnknown(Credential.FromUplcData)(
+            field(0)
+          )
+        }
+      case 1:
+        return {
+          _tag: "Deregistration" as const,
+          credential: yield* Schema.decodeUnknown(Credential.FromUplcData)(
+            field(0)
+          )
+        }
+      case 2: {
+        const credential = yield* Schema.decodeUnknown(Credential.FromUplcData)(
+          field(0)
+        )
+        const delegatee = field(1)
+
+        if (
+          !("fields" in delegatee) ||
+          delegatee.constructor !== 0 ||
+          delegatee.fields[0] === undefined
+        ) {
+          return yield* ParseResult.fail(
+            new ParseResult.Unexpected(
+              delegatee,
+              "only stake-pool delegation maps to the legacy DCert model"
+            )
+          )
+        }
+
+        return {
+          _tag: "Delegation" as const,
+          credential,
+          poolId: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(
+            delegatee.fields[0]
+          )
+        }
+      }
+      case 3: {
+        const delegatee = field(1)
+
+        if (
+          !("fields" in delegatee) ||
+          delegatee.constructor !== 1 ||
+          delegatee.fields[0] === undefined
+        ) {
+          return yield* ParseResult.fail(
+            new ParseResult.Unexpected(
+              delegatee,
+              "expected vote delegatee in registration certificate"
+            )
+          )
+        }
+
+        return {
+          _tag: "RegistrationAndVoteDelegation" as const,
+          credential: yield* Schema.decodeUnknown(Credential.FromUplcData)(
+            field(0)
+          ),
+          drep: yield* Schema.decodeUnknown(DRep.FromUplcData)(
+            delegatee.fields[0]
+          ),
+          deposit: yield* Schema.decodeUnknown(Data.BigInt)(field(2))
+        }
+      }
+      case 7:
+        return {
+          _tag: "RegisterPool" as const,
+          id: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(field(0)),
+          vrf: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(field(1)),
+          pledge: 0n,
+          margin: 0,
+          owners: []
+        }
+      case 8:
+        return {
+          _tag: "RetirePool" as const,
+          poolId: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(
+            field(0)
+          ),
+          epoch: yield* Schema.decodeUnknown(Data.Int)(field(1))
+        }
+      default:
+        return yield* ParseResult.fail(
+          new ParseResult.Forbidden(
+            ast,
+            data,
+            `unsupported Plutus V3 TxCert constructor ${data.constructor}`
+          )
+        )
+    }
+  }).pipe(
+    Effect.mapError((error) =>
+      error instanceof ParseResult.ParseError ? error.issue : error
+    )
+  )
+
+const encodeV3 = (dcert: DCert): Data.Data => {
+  const credential = (value: Credential.Credential) =>
+    Schema.encodeSync(Credential.FromUplcData)(value)
+  const pubKeyHash = (value: PubKeyHash.PubKeyHash) =>
+    Schema.encodeSync(PubKeyHash.FromUplcData)(value)
+
+  switch (dcert._tag) {
+    case "Registration":
+      return Data.makeConstrData(0, [
+        credential(dcert.credential),
+        Data.makeConstrData(1, [])
+      ])
+    case "Deregistration":
+      return Data.makeConstrData(1, [
+        credential(dcert.credential),
+        Data.makeConstrData(1, [])
+      ])
+    case "Delegation":
+      return Data.makeConstrData(2, [
+        credential(dcert.credential),
+        Data.makeConstrData(0, [pubKeyHash(dcert.poolId)])
+      ])
+    case "RegistrationAndVoteDelegation":
+      return Data.makeConstrData(3, [
+        credential(dcert.credential),
+        Data.makeConstrData(1, [
+          Schema.encodeSync(DRep.FromUplcData)(dcert.drep)
+        ]),
+        Data.makeIntData(dcert.deposit)
+      ])
+    case "RegisterPool":
+      return Data.makeConstrData(7, [
+        pubKeyHash(dcert.id),
+        pubKeyHash(dcert.vrf)
+      ])
+    case "RetirePool":
+      return Data.makeConstrData(8, [
+        pubKeyHash(dcert.poolId),
+        Data.makeIntData(dcert.epoch)
+      ])
+  }
+}
+
+export const FromUplcDataV3: Schema.Schema<DCert, Data.Data> =
+  Schema.transformOrFail(Data.Data, Schema.Any, {
+    strict: true,
+    decode: (data, _, ast) => decodeV3(data, ast),
+    encode: (dcert) => ParseResult.succeed(encodeV3(dcert as DCert))
+  })
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<DCert> =>
   Either.gen(function* () {
@@ -93,6 +268,13 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<DCert> =>
           _tag: "Delegation",
           credential: yield* decodeItem(Credential.decode),
           poolId: yield* decodeItem(PubKeyHash.decode)
+        }
+      case 12:
+        return {
+          _tag: "RegistrationAndVoteDelegation",
+          credential: yield* decodeItem(Credential.decode),
+          drep: yield* decodeItem(DRep.decode),
+          deposit: yield* decodeItem(Cbor.decodeInt)
         }
       default:
         return yield* Either.left(
@@ -119,6 +301,13 @@ export function encode(dcert: DCert): number[] {
         Credential.encode(dcert.credential),
         PubKeyHash.encode(dcert.poolId)
       ])
+    case "RegistrationAndVoteDelegation":
+      return Cbor.encodeTuple([
+        Cbor.encodeInt(12),
+        Credential.encode(dcert.credential),
+        DRep.encode(dcert.drep),
+        Cbor.encodeInt(dcert.deposit)
+      ])
     case "RegisterPool":
       throw new Error("not yet implemented")
     case "RetirePool":
@@ -131,7 +320,16 @@ export function encode(dcert: DCert): number[] {
 }
 
 export function equals(a: DCert, b: DCert): boolean {
-  if (a._tag == "Delegation" && b._tag == "Delegation") {
+  if (
+    a._tag == "RegistrationAndVoteDelegation" &&
+    b._tag == "RegistrationAndVoteDelegation"
+  ) {
+    return (
+      Credential.equals(a.credential, b.credential) &&
+      DRep.equals(a.drep, b.drep) &&
+      a.deposit === b.deposit
+    )
+  } else if (a._tag == "Delegation" && b._tag == "Delegation") {
     return Credential.equals(a.credential, b.credential) && a.poolId == b.poolId
   } else if (a._tag == "Deregistration" && b._tag == "Deregistration") {
     return Credential.equals(a.credential, b.credential)
@@ -151,7 +349,8 @@ export function validatorHash(dcert: DCert): ValidatorHash.ValidatorHash {
   switch (dcert._tag) {
     case "Registration":
     case "Deregistration":
-    case "Delegation": {
+    case "Delegation":
+    case "RegistrationAndVoteDelegation": {
       if (dcert.credential._tag != "Validator") {
         throw new Error(`${dcert._tag} dcert not controlled by script`)
       }

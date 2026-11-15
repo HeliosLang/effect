@@ -70,7 +70,7 @@ describe("Cardano.Cose.Sign1", () => {
       )
     )
 
-    expect(() => Sign1.verify(sign1, pubKey)).not.toThrow()
+    expect(() => Effect.runSync(Sign1.verify(sign1, pubKey))).not.toThrow()
   })
 
   it("verifies key with kid correctly", () => {
@@ -86,7 +86,7 @@ describe("Cardano.Cose.Sign1", () => {
       )
     )
 
-    expect(() => Sign1.verify(sign1, pubKey)).not.toThrow()
+    expect(() => Effect.runSync(Sign1.verify(sign1, pubKey))).not.toThrow()
   })
 
   it("signs and verifies correctly", () => {
@@ -111,11 +111,104 @@ describe("Cardano.Cose.Sign1", () => {
       Sign1.sign(address, privateKey, "48656c6c6f20576f726c64")
     )
 
-    expect(() => Sign1.verify(sign1, pubKey)).not.toThrow()
+    expect(() => Effect.runSync(Sign1.verify(sign1, pubKey))).not.toThrow()
     expect(Bytes.toHex(Sign1.encode(sign1))).toBe(
       Bytes.toHex(
         Sign1.encode(Either.getOrThrow(Sign1.decode(Sign1.encode(sign1))))
       )
     )
+  })
+})
+
+describe("Cardano.Cose.Sign1 signature rejection", () => {
+  const privateKey = Bip32.skFromEntropy(new Uint8Array(32).fill(7))
+  const pubKey = Bip32.deriveVerificationKey(privateKey)
+  const address = Address.make(
+    false,
+    Credential.makePubKey(PubKey.hash(pubKey))
+  )
+  const signed = () =>
+    Either.getOrThrow(Sign1.sign(address, privateKey, "010203", "0405"))
+
+  it("rejects an all-zero signature after COSE decoding", () => {
+    const forged = { ...signed(), bytes: new Uint8Array(64) }
+    const decoded = Either.getOrThrow(Sign1.decode(Sign1.encode(forged)))
+    const result = Effect.runSync(Effect.either(Sign1.verify(decoded, pubKey)))
+    expect(Either.isLeft(result)).toBe(true)
+    if (Either.isLeft(result)) {
+      expect(result.left._tag).toBe("Cardano.Cose.Sign1.InvalidSignature")
+    }
+  })
+
+  it("rejects a corrupted signature", () => {
+    const forged = signed()
+    forged.bytes[63] ^= 1
+    const result = Effect.runSync(Effect.either(Sign1.verify(forged, pubKey)))
+    expect(Either.isLeft(result)).toBe(true)
+    if (Either.isLeft(result)) {
+      expect(result.left._tag).toBe("Cardano.Cose.Sign1.InvalidSignature")
+    }
+  })
+
+  it("rejects altered payloads and key identifiers", () => {
+    expect(() =>
+      Effect.runSync(
+        Sign1.verify({ ...signed(), payload: new Uint8Array([9]) }, pubKey)
+      )
+    ).toThrow()
+    expect(() =>
+      Effect.runSync(
+        Sign1.verify({ ...signed(), kid: new Uint8Array([9]) }, pubKey)
+      )
+    ).toThrow()
+  })
+
+  it("preserves typed malformed-signature errors", () => {
+    const result = Effect.runSync(
+      Effect.either(
+        Sign1.verify({ ...signed(), bytes: new Uint8Array(63) }, pubKey)
+      )
+    )
+    expect(Either.isLeft(result)).toBe(true)
+    if (Either.isLeft(result))
+      expect(result.left._tag).toBe("Crypto.EdDSA.BadSignatureLength")
+  })
+
+  it("rejects a foreign key even when the address matches that key", () => {
+    const foreignKey = Bip32.deriveVerificationKey(
+      Bip32.skFromEntropy(new Uint8Array(32).fill(8))
+    )
+    const foreignAddress = Address.make(
+      false,
+      Credential.makePubKey(PubKey.hash(foreignKey))
+    )
+    const forged = Either.getOrThrow(
+      Sign1.sign(foreignAddress, privateKey, "010203")
+    )
+    expect(() => Effect.runSync(Sign1.verify(forged, foreignKey))).toThrow()
+  })
+
+  it("retains address binding after successful cryptographic verification", () => {
+    const foreignKey = Bip32.deriveVerificationKey(
+      Bip32.skFromEntropy(new Uint8Array(32).fill(8))
+    )
+    const foreignAddress = Address.make(
+      false,
+      Credential.makePubKey(PubKey.hash(foreignKey))
+    )
+    const mismatched = Either.getOrThrow(
+      Sign1.sign(foreignAddress, privateKey, "010203")
+    )
+    const result = Effect.runSync(
+      Effect.either(Sign1.verify(mismatched, pubKey))
+    )
+    expect(Either.isLeft(result)).toBe(true)
+    if (Either.isLeft(result))
+      expect(result.left._tag).toBe("Cardano.Cose.Sign1.SignerMismatch")
+  })
+
+  it("still verifies genuine signatures after encoding and decoding", () => {
+    const decoded = Either.getOrThrow(Sign1.decode(Sign1.encode(signed())))
+    expect(Effect.runSync(Sign1.verify(decoded, pubKey))).toBeUndefined()
   })
 })

@@ -2,7 +2,10 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Option, Schema } from "effect"
 import * as Address from "./Ledger/Address.js"
 import * as Assets from "./Ledger/Assets.js"
+import * as Credential from "./Ledger/Credential.js"
+import * as DCert from "./Ledger/DCert.js"
 import { hash as hashDatum } from "./Ledger/DatumHash.js"
+import * as DRep from "./Ledger/DRep.js"
 import * as Tx from "./Ledger/Tx.js"
 import * as RewardAddress from "./Ledger/RewardAddress.js"
 import * as UTxO from "./Ledger/UTxO.js"
@@ -10,7 +13,13 @@ import * as UTxORef from "./Ledger/UTxORef.js"
 import type * as ValidatorHash from "./Ledger/ValidatorHash.js"
 import * as Network from "./Network/index.js"
 import { testParams } from "./Network/Params.js"
-import { CurrentTx, PurposeV3, TxInfoV3 } from "./ScriptContext.js"
+import {
+  CurrentTx,
+  PurposeV3,
+  ScriptInfoV3,
+  TxInfoV3
+} from "./ScriptContext.js"
+import * as Data from "./Uplc/Data.js"
 
 const makeTxInfoV3 = (tx: Tx.Tx) =>
   Effect.gen(function* () {
@@ -47,6 +56,48 @@ const makeTxInfoV3 = (tx: Tx.Tx) =>
   })
 
 describe("Cardano.ScriptContext.TxInfoV3", () => {
+  it("encodes the certifying index and Conway registration certificate", () => {
+    const credential = Credential.makeValidator(
+      "11".repeat(28) as ValidatorHash.ValidatorHash
+    )
+    const certificate: DCert.DCert = {
+      _tag: "RegistrationAndVoteDelegation",
+      credential,
+      drep: DRep.alwaysAbstain,
+      deposit: 2_000_000n
+    }
+    const redeemer = {
+      _tag: "Certifying" as const,
+      dcertIndex: 0,
+      data: Data.makeListData([]),
+      cost: { cpu: 0n, mem: 0n }
+    }
+    const tx: Tx.Tx = {
+      ...Tx.empty,
+      body: { ...Tx.empty.body, dcerts: [certificate] },
+      witnesses: { ...Tx.empty.witnesses, redeemers: [redeemer] }
+    }
+    const expected = Data.makeConstrData(3, [
+      Data.makeIntData(0),
+      Schema.encodeSync(DCert.FromUplcDataV3)(certificate)
+    ])
+
+    expect(
+      Effect.runSync(
+        Schema.encode(PurposeV3)(redeemer).pipe(
+          Effect.provideService(CurrentTx, tx)
+        )
+      )
+    ).toEqual(expected)
+    expect(
+      Effect.runSync(
+        Schema.encode(ScriptInfoV3)(redeemer).pipe(
+          Effect.provideService(CurrentTx, tx)
+        )
+      )
+    ).toEqual(expected)
+  })
+
   it("Correct order of fields", () => {
     const tx = Effect.runSync(
       Tx.decode({ trusted: true })(

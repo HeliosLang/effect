@@ -16,6 +16,7 @@ const thirdAdmin = "44".repeat(28) as Ledger.PubKeyHash.PubKeyHash
 
 const contract = Effect.runSync(Contract.make(seedRef))
 const contractHash = Uplc.Script.hash(contract)
+const adminAsset = `${contractHash}${Buffer.from("Admin").toString("hex")}`
 const validatorAsset = `${contractHash}${Buffer.from("Validator").toString("hex")}`
 const contractAddress = Effect.runSync(
   Ledger.Address.script(contractHash).pipe(
@@ -38,19 +39,26 @@ const thirdValidator = Effect.runSync(Contract.makeAdminValidator(thirdAdmin))
 const makeEndpoint = (
   index: number,
   name: string,
-  validator: Uplc.Script.Script<2> | Uplc.Script.Script<3>
+  validator: Uplc.Script.Script<2> | Uplc.Script.Script<3>,
+  asset = validatorAsset
 ): Ledger.UTxO.UTxO => ({
   ref: Ledger.UTxORef.make(txHash, index),
   output: {
     address: contractAddress,
-    assets: { "": 2_000_000n, [validatorAsset]: 1n },
+    assets: { "": 2_000_000n, [asset]: 1n },
     datum: Uplc.Data.makeByteArrayData(Utf8.encode(name)),
     refScript: validator
   }
 })
 
-const adminEndpoint = makeEndpoint(1, "Admin", adminValidator)
+const adminEndpoint = makeEndpoint(1, "Admin", adminValidator, adminAsset)
 const targetEndpoint = makeEndpoint(2, "Target", secondValidator)
+const secondAdminEndpoint = makeEndpoint(
+  3,
+  "Second Admin",
+  secondValidator,
+  adminAsset
+)
 
 const provideContract =
   (utxos: Ledger.UTxO.UTxO[] = [adminEndpoint, targetEndpoint]) =>
@@ -58,6 +66,7 @@ const provideContract =
     effect.pipe(
       Effect.provideService(Contract.Contract, contract),
       Effect.provideService(Network.IsMainnet, false),
+      Effect.provideService(Network.Params.params, Network.Params.testParams),
       Effect.provideService(Network.UTxOsAt, (address) =>
         Effect.succeed(address === contractAddress ? utxos : [])
       ),
@@ -136,6 +145,43 @@ describe("Contract.makeAdminValidator", () => {
     expect(evalAdmin([]).value._tag).toBe("Left")
     expect(evalAdmin([secondAdmin]).value._tag).toBe("Left")
   })
+
+  it("authorizes its combined registration certificate", () => {
+    const certificate: Ledger.DCert.DCert = {
+      _tag: "RegistrationAndVoteDelegation",
+      credential: Ledger.Credential.makeValidator(
+        Uplc.Script.hash(adminValidator)
+      ),
+      drep: Ledger.DRep.alwaysAbstain,
+      deposit: BigInt(Network.Params.testParams.stakeAddrDeposit)
+    }
+    const base = makeTx(Uplc.Script.hash(adminValidator), [admin])
+    const tx: Ledger.Tx.Tx = {
+      ...base,
+      body: { ...base.body, dcerts: [certificate] },
+      witnesses: {
+        ...base.witnesses,
+        redeemers: [
+          {
+            _tag: "Certifying",
+            dcertIndex: 0,
+            data: Uplc.Data.makeListData([]),
+            cost: { cpu: 0n, mem: 0n }
+          }
+        ]
+      }
+    }
+    const args = Effect.runSync(
+      ScriptContext.makeArgs(3, tx, 0).pipe(
+        Effect.provideService(Network.IsMainnet, false),
+        Effect.provideService(Network.Params.params, Network.Params.testParams)
+      )
+    )
+
+    expect(
+      Effect.runSync(Uplc.Script.eval(adminValidator, args)).value._tag
+    ).toBe("Right")
+  })
 })
 
 describe("Contract.init", () => {
@@ -146,18 +192,24 @@ describe("Contract.init", () => {
 
     expect(builder.inputs.map(({ ref }) => ref)).toContain(seedRef)
     expect(builder.signers).toContain(admin)
-    expect(builder.minted[validatorAsset]).toBe(1n)
+    expect(builder.minted[adminAsset]).toBe(1n)
     expect(builder.dcerts).toEqual([
       {
-        _tag: "Registration",
+        _tag: "RegistrationAndVoteDelegation",
         credential: Ledger.Credential.makeValidator(
           Uplc.Script.hash(adminValidator)
-        )
+        ),
+        drep: Ledger.DRep.alwaysAbstain,
+        deposit: BigInt(Network.Params.testParams.stakeAddrDeposit)
       }
     ])
+    expect(builder.certifyingRedeemers).toContainEqual({
+      dcert: builder.dcerts[0],
+      redeemer: Uplc.Data.makeListData([])
+    })
     expect(builder.outputs).toContainEqual({
       address: contractAddress,
-      assets: { [validatorAsset]: 1n },
+      assets: { [adminAsset]: 1n },
       datum: Uplc.Data.makeByteArrayData(Utf8.encode("Admin")),
       refScript: adminValidator
     })
@@ -212,7 +264,7 @@ describe("Contract.callEndpoint", () => {
 })
 
 describe("Contract authorization", () => {
-  it("accepts a Validator-token reference input and matching withdrawal", () => {
+  it("accepts an Admin-token reference input and matching withdrawal", () => {
     const rewardAddress = Ledger.RewardAddress.make(
       false,
       Ledger.Credential.makeValidator(Uplc.Script.hash(adminValidator))
@@ -259,7 +311,7 @@ describe("Contract authorization", () => {
     )
   })
 
-  it("builds the current two-index authorization redeemer", () => {
+  it("builds the Admin authorization redeemer", () => {
     const mintedAsset = `${contractHash}01`
     const builder = Effect.runSync(
       TxBuilder.start.pipe(
@@ -299,6 +351,155 @@ describe("Contract authorization", () => {
       )
     }
   })
+
+  it("builds the Validator authorization redeemer", () => {
+    const mintedAsset = `${contractHash}01`
+    const builder = Effect.runSync(
+      TxBuilder.start.pipe(
+        Contract.callEndpointEffect("Target"),
+        Contract.mintEffect({ [mintedAsset]: 1n }),
+        provideContract()
+      )
+    )
+    const redeemer = builder.mintingRedeemers[0]?.redeemer
+
+    expect(typeof redeemer).toBe("function")
+
+    if (typeof redeemer === "function") {
+      const rewardAddress = builder.withdrawals[0]?.address
+
+      if (rewardAddress === undefined) {
+        throw new Error("expected endpoint withdrawal")
+      }
+
+      const tx = makeTx(Uplc.Script.hash(secondValidator), [secondAdmin])
+
+      expect(
+        redeemer({
+          ...tx,
+          body: {
+            ...tx.body,
+            refInputs: builder.refInputs,
+            withdrawals: [[rewardAddress, 0n]],
+            minted: { [mintedAsset]: 1n }
+          }
+        })
+      ).toEqual(
+        Uplc.Data.makeConstrData(2, [
+          Uplc.Data.makeIntData(0),
+          Uplc.Data.makeIntData(0)
+        ])
+      )
+    }
+  })
+
+  it("enforces the Validator route's reserved-token restriction", () => {
+    const rewardAddress = Ledger.RewardAddress.make(
+      false,
+      Ledger.Credential.makeValidator(Uplc.Script.hash(secondValidator))
+    )
+    const redeemer = Uplc.Data.makeConstrData(2, [
+      Uplc.Data.makeIntData(0),
+      Uplc.Data.makeIntData(0)
+    ])
+    const evaluate = (minted: Ledger.Assets.Assets) => {
+      const base = makeTx(Uplc.Script.hash(secondValidator), [secondAdmin])
+      const tx: Ledger.Tx.Tx = {
+        ...base,
+        body: {
+          ...base.body,
+          refInputs: [targetEndpoint],
+          withdrawals: [[rewardAddress, 0n]],
+          minted
+        },
+        witnesses: {
+          ...base.witnesses,
+          redeemers: [
+            {
+              _tag: "Minting",
+              policyIndex: 0,
+              data: redeemer,
+              cost: { cpu: 0n, mem: 0n }
+            },
+            {
+              _tag: "Rewarding",
+              withdrawalIndex: 0,
+              data: Uplc.Data.makeListData([]),
+              cost: { cpu: 0n, mem: 0n }
+            }
+          ]
+        }
+      }
+      const args = Effect.runSync(
+        ScriptContext.makeArgs(3, tx, 0).pipe(
+          Effect.provideService(Network.IsMainnet, false),
+          Effect.provideService(
+            Network.Params.params,
+            Network.Params.testParams
+          )
+        )
+      )
+
+      return Effect.runSync(Uplc.Script.eval(contract, args)).value._tag
+    }
+
+    expect(evaluate({ [`${contractHash}01`]: 1n })).toBe("Right")
+    expect(evaluate({ [adminAsset]: 1n })).toBe("Left")
+    expect(evaluate({ [validatorAsset]: -1n })).toBe("Left")
+  })
+
+  it("authorizes a canonical V3 certifying purpose", () => {
+    const rewardAddress = Ledger.RewardAddress.make(
+      false,
+      Ledger.Credential.makeValidator(Uplc.Script.hash(secondValidator))
+    )
+    const certificate: Ledger.DCert.DCert = {
+      _tag: "RegistrationAndVoteDelegation",
+      credential: Ledger.Credential.makeValidator(contractHash),
+      drep: Ledger.DRep.alwaysAbstain,
+      deposit: BigInt(Network.Params.testParams.stakeAddrDeposit)
+    }
+    const base = makeTx(Uplc.Script.hash(secondValidator), [secondAdmin])
+    const tx: Ledger.Tx.Tx = {
+      ...base,
+      body: {
+        ...base.body,
+        refInputs: [targetEndpoint],
+        withdrawals: [[rewardAddress, 0n]],
+        dcerts: [certificate]
+      },
+      witnesses: {
+        ...base.witnesses,
+        redeemers: [
+          {
+            _tag: "Certifying",
+            dcertIndex: 0,
+            data: Uplc.Data.makeConstrData(2, [
+              Uplc.Data.makeIntData(0),
+              Uplc.Data.makeIntData(0)
+            ]),
+            cost: { cpu: 0n, mem: 0n }
+          },
+          {
+            _tag: "Rewarding",
+            withdrawalIndex: 0,
+            data: Uplc.Data.makeListData([]),
+            cost: { cpu: 0n, mem: 0n }
+          }
+        ]
+      }
+    }
+    const args = Effect.runSync(
+      ScriptContext.makeArgs(3, tx, 0).pipe(
+        Effect.provideService(Network.IsMainnet, false),
+        Effect.provideService(Network.Params.params, Network.Params.testParams)
+      )
+    )
+
+    expect(Effect.runSync(Uplc.Script.eval(contract, args)).value._tag).toBe(
+      "Right"
+    )
+  })
 })
 
 describe("Contract validator management", () => {
@@ -319,14 +520,58 @@ describe("Contract validator management", () => {
       refScript: secondValidator
     })
     expect(builder.dcerts).toContainEqual({
-      _tag: "Registration",
+      _tag: "RegistrationAndVoteDelegation",
       credential: Ledger.Credential.makeValidator(
         Uplc.Script.hash(secondValidator)
-      )
+      ),
+      drep: Ledger.DRep.alwaysAbstain,
+      deposit: BigInt(Network.Params.testParams.stakeAddrDeposit)
+    })
+    expect(builder.certifyingRedeemers).toContainEqual({
+      dcert: builder.dcerts[0],
+      redeemer: Uplc.Data.makeListData([])
     })
   })
 
-  it("removes a validator and deregisters it with ListData args", () => {
+  it("adds and registers a named Admin", () => {
+    const builder = Effect.runSync(
+      TxBuilder.start.pipe(
+        Contract.callEndpointEffect("Admin"),
+        Contract.addAdminEffect("Second Admin", secondValidator),
+        provideContract([adminEndpoint])
+      )
+    )
+
+    expect(builder.minted[adminAsset]).toBe(1n)
+    expect(builder.outputs[0]).toMatchObject({
+      assets: { [adminAsset]: 1n },
+      datum: Uplc.Data.makeByteArrayData(Utf8.encode("Second Admin")),
+      refScript: secondValidator
+    })
+    expect(builder.dcerts).toContainEqual({
+      _tag: "RegistrationAndVoteDelegation",
+      credential: Ledger.Credential.makeValidator(
+        Uplc.Script.hash(secondValidator)
+      ),
+      drep: Ledger.DRep.alwaysAbstain,
+      deposit: BigInt(Network.Params.testParams.stakeAddrDeposit)
+    })
+  })
+
+  it("requires an Admin endpoint for validator management", () => {
+    const result = Effect.runSync(
+      TxBuilder.start.pipe(
+        Contract.callEndpointEffect("Target"),
+        Contract.addValidatorEffect("Other", thirdValidator),
+        provideContract(),
+        Effect.either
+      )
+    )
+
+    expect(result._tag).toBe("Left")
+  })
+
+  it("removes a validator, its vote delegation and stake registration", () => {
     const arg = Uplc.Data.makeIntData(7)
     const builder = Effect.runSync(
       TxBuilder.start.pipe(
@@ -374,15 +619,39 @@ describe("Contract validator management", () => {
         )
       },
       {
-        _tag: "Registration",
+        _tag: "RegistrationAndVoteDelegation",
         credential: Ledger.Credential.makeValidator(
           Uplc.Script.hash(thirdValidator)
-        )
+        ),
+        drep: Ledger.DRep.alwaysAbstain,
+        deposit: BigInt(Network.Params.testParams.stakeAddrDeposit)
       }
     ])
     expect(builder.certifyingRedeemers[0]?.redeemer).toEqual(
       Uplc.Data.makeListData([arg])
     )
+    expect(builder.certifyingRedeemers[1]).toEqual({
+      dcert: builder.dcerts[1],
+      redeemer: Uplc.Data.makeListData([])
+    })
+  })
+
+  it("preserves the Admin token when updating an Admin endpoint", () => {
+    const builder = Effect.runSync(
+      TxBuilder.start.pipe(
+        Contract.callEndpointEffect("Second Admin"),
+        Contract.updateValidatorEffect("Admin", thirdValidator),
+        provideContract([adminEndpoint, targetEndpoint, secondAdminEndpoint])
+      )
+    )
+
+    expect(builder.inputs).toContainEqual(adminEndpoint)
+    expect(builder.minted[adminAsset]).toBeUndefined()
+    expect(builder.outputs[0]).toMatchObject({
+      assets: { [adminAsset]: 1n },
+      datum: Uplc.Data.makeByteArrayData(Utf8.encode("Admin")),
+      refScript: thirdValidator
+    })
   })
 
   it("rejects an unchanged validator", () => {
@@ -412,34 +681,36 @@ describe("Contract validator management", () => {
   })
 })
 
-describe("Contract reserved Validator token", () => {
+describe("Contract reserved authority tokens", () => {
   it("rejects generic minting and spending", () => {
-    const otherContractUTxO: Ledger.UTxO.UTxO = {
-      ref: Ledger.UTxORef.make(txHash, 3),
-      output: {
-        address: contractAddress,
-        assets: { [validatorAsset]: 1n }
+    for (const asset of [adminAsset, validatorAsset]) {
+      const otherContractUTxO: Ledger.UTxO.UTxO = {
+        ref: Ledger.UTxORef.make(txHash, 3),
+        output: {
+          address: contractAddress,
+          assets: { [asset]: 1n }
+        }
       }
+
+      const mintResult = Effect.runSync(
+        TxBuilder.start.pipe(
+          Contract.callEndpointEffect("Admin"),
+          Contract.mintEffect({ [asset]: 1n }),
+          provideContract(),
+          Effect.either
+        )
+      )
+      const spendResult = Effect.runSync(
+        TxBuilder.start.pipe(
+          Contract.callEndpointEffect("Admin"),
+          Contract.spendEffect(otherContractUTxO),
+          provideContract(),
+          Effect.either
+        )
+      )
+
+      expect(mintResult._tag).toBe("Left")
+      expect(spendResult._tag).toBe("Left")
     }
-
-    const mintResult = Effect.runSync(
-      TxBuilder.start.pipe(
-        Contract.callEndpointEffect("Admin"),
-        Contract.mintEffect({ [validatorAsset]: 1n }),
-        provideContract(),
-        Effect.either
-      )
-    )
-    const spendResult = Effect.runSync(
-      TxBuilder.start.pipe(
-        Contract.callEndpointEffect("Admin"),
-        Contract.spendEffect(otherContractUTxO),
-        provideContract(),
-        Effect.either
-      )
-    )
-
-    expect(mintResult._tag).toBe("Left")
-    expect(spendResult._tag).toBe("Left")
   })
 })

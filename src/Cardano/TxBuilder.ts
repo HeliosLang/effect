@@ -8,6 +8,7 @@ import {
   Credential,
   DatumHash,
   DCert,
+  DRep,
   MintingPolicy,
   NativeScript,
   PubKeyHash,
@@ -307,6 +308,53 @@ export const delegateEffect = (
   poolId: PubKeyHash.PubKeyHash,
   redeemer: Uplc.Data.Data | RedeemerBuilder | undefined = undefined
 ) => Effect.flatMap(delegate(credential, poolId, redeemer))
+
+export const registerAndDelegateVote =
+  (
+    credential: Credential.Credential,
+    drep: DRep.DRep,
+    deposit: bigint,
+    redeemer: Uplc.Data.Data | RedeemerBuilder | undefined = undefined
+  ) =>
+  (b: TxBuilder) =>
+    Effect.gen(function* () {
+      const dcert: DCert.DCert = {
+        _tag: "RegistrationAndVoteDelegation",
+        credential,
+        drep,
+        deposit
+      }
+
+      b = addDCert(b, dcert)
+
+      if (credential._tag == "Validator") {
+        if (redeemer) {
+          if (hasNativeScript(b, credential.hash)) {
+            return yield* Effect.fail(new RedundantRedeemer())
+          }
+
+          if (!hasUplcScript(b, credential.hash)) {
+            return yield* Effect.fail(new MissingScript(credential.hash))
+          }
+
+          b = yield* addCertifyingRedeemer(b, dcert, redeemer)
+        } else if (!hasNativeScript(b, credential.hash)) {
+          return yield* Effect.fail(new MissingRedeemer())
+        }
+      } else if (redeemer) {
+        return yield* Effect.fail(new RedundantRedeemer())
+      }
+
+      return b
+    })
+
+export const registerAndDelegateVoteEffect = (
+  credential: Credential.Credential,
+  drep: DRep.DRep,
+  deposit: bigint,
+  redeemer: Uplc.Data.Data | RedeemerBuilder | undefined = undefined
+) =>
+  Effect.flatMap(registerAndDelegateVote(credential, drep, deposit, redeemer))
 
 export const deregister =
   (
@@ -723,7 +771,11 @@ function addDCert(b: TxBuilder, dcert: DCert.DCert): TxBuilder {
     dcerts: [...b.dcerts, dcert]
   }
 
-  if (dcert._tag == "Delegation" || dcert._tag == "Deregistration") {
+  if (
+    dcert._tag == "Delegation" ||
+    dcert._tag == "Deregistration" ||
+    dcert._tag == "RegistrationAndVoteDelegation"
+  ) {
     if (dcert.credential._tag == "PubKey") {
       b = addSigner(b, dcert.credential.hash)
     }
@@ -1963,9 +2015,11 @@ const certificateDepositBalance = (dcerts: readonly DCert.DCert[]) =>
       (sum, dcert) =>
         dcert._tag == "Deregistration"
           ? Assets.add(sum, { "": stakeAddrDeposit })
-          : dcert._tag == "Registration"
-            ? Assets.subtract(sum, { "": stakeAddrDeposit })
-            : sum,
+          : dcert._tag == "RegistrationAndVoteDelegation"
+            ? Assets.subtract(sum, { "": dcert.deposit })
+            : dcert._tag == "Registration"
+              ? Assets.subtract(sum, { "": stakeAddrDeposit })
+              : sum,
       {} as Assets.Assets
     )
   })
