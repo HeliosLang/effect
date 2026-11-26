@@ -1,8 +1,8 @@
 import { Context, Effect } from "effect"
-import * as Bip32 from "../Crypto/Bip32.js"
-import * as Bip39 from "../Crypto/Bip39.js"
 import * as Bytes from "../Codecs/Bytes.js"
 import * as Cbor from "../Codecs/Cbor.js"
+import * as Bip32 from "../Crypto/Bip32.js"
+import * as Bip39 from "../Crypto/Bip39.js"
 import * as Cose from "./Cose/index.js"
 import * as Address from "./Ledger/Address.js"
 import * as PubKey from "./Ledger/PubKey.js"
@@ -11,14 +11,14 @@ import * as Tx from "./Ledger/Tx.js"
 import * as UTxO from "./Ledger/UTxO.js"
 import * as Network from "./Network/index.js"
 
-export class Balancing extends Context.Tag("Cardano.Wallet.Balancing")<
+export class Balancing extends Context.Service<
   Balancing,
   {
     changeAddress: Effect.Effect<Address.Address, Error> // TODO: a specific kind of error?
     utxos: Effect.Effect<UTxO.UTxO[], Error> // TODO: a specific kind of error?
     signTx(tx: Tx.Tx): Effect.Effect<Signature.Signature[], Error> // TODO: a specific kind of error?
   }
->() {}
+>()("Cardano.Wallet.Balancing") {}
 
 export interface Cip30Handle {
   readonly name: string
@@ -60,7 +60,7 @@ export const Phrase = (
     /**
      * First turn phrase into private key
      */
-    const entropy = yield* Bip39.phraseToEntropy(phrase)
+    const entropy = yield* Effect.fromResult(Bip39.phraseToEntropy(phrase))
     const root = Bip32.skFromEntropy(entropy)
 
     /**
@@ -141,7 +141,8 @@ export const Browser = (handle: Cip30FullHandle) => ({
   }).pipe(Effect.flatMap(decodeUtxos)),
   signTx: (tx: Tx.Tx) =>
     Effect.tryPromise({
-      try: () => handle.signTx(Bytes.toHex(Tx.encode({ full: true })(tx)), true),
+      try: () =>
+        handle.signTx(Bytes.toHex(Tx.encode({ full: true })(tx)), true),
       catch: (e) => new Error(String(e))
     }).pipe(Effect.flatMap(decodeWitnessSignatures))
 })
@@ -151,11 +152,11 @@ const decodeChangeAddress = (addressHex: string) =>
     try: () => {
       const address = Address.decode(Bytes.toArray(addressHex))
 
-      if (address._tag == "Left") {
-        throw address.left
+      if (address._tag == "Failure") {
+        throw address.failure
       }
 
-      return address.right
+      return address.success
     },
     catch: (e) => new Error(String(e))
   })
@@ -166,12 +167,12 @@ const decodeUtxos = (utxos: string[] | null) =>
       (utxos ?? []).map((utxoHex) => {
         const decoded = UTxO.decode(utxoHex)
 
-        if (decoded._tag == "Left") {
-          throw decoded.left
-        } else if (typeof decoded.right == "string") {
+        if (decoded._tag == "Failure") {
+          throw decoded.failure
+        } else if (typeof decoded.success == "string") {
           throw new Error("expected full CIP-30 UTxO")
         } else {
-          return decoded.right
+          return decoded.success
         }
       }),
     catch: (e) => new Error(String(e))
@@ -184,11 +185,11 @@ const decodeWitnessSignatures = (witnessSetHex: string) =>
         0: Cbor.decodeSet(Signature.decode)
       })(witnessSetHex)
 
-      if (decoded._tag == "Left") {
-        throw decoded.left
+      if (decoded._tag == "Failure") {
+        throw decoded.failure
       }
 
-      return decoded.right[0] ?? []
+      return decoded.success[0] ?? []
     },
     catch: (e) => new Error(String(e))
   })

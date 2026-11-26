@@ -1,4 +1,4 @@
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Bytes from "./Bytes.js"
 
 /**
@@ -308,15 +308,15 @@ export function fromByte(
   b: number,
   n: number = 8,
   prefix: boolean = true
-): Either.Either<string, RangeError> {
+): Result.Result<string, RangeError> {
   if (b < 0 || b > 255) {
-    return Either.left(new RangeError(`Invalid byte: ${b}`))
+    return Result.fail(new RangeError(`Invalid byte: ${b}`))
   }
 
   const bits = b.toString(2)
 
   if (n < bits.length) {
-    return Either.left(
+    return Result.fail(
       new RangeError(
         `n is smaller than the number of bits: ${n} < ${bits.length}`
       )
@@ -326,9 +326,9 @@ export function fromByte(
   const s = pad(bits, n)
 
   if (prefix) {
-    return Either.right("0b" + s)
+    return Result.succeed("0b" + s)
   } else {
-    return Either.right(s)
+    return Result.succeed(s)
   }
 }
 

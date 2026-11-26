@@ -46,24 +46,28 @@ describe("Utf8.encode", () => {
 
 describe("Utf8.decode", () => {
   it("returns an empty string for []", () => {
-    expect(Effect.runSync(Utf8.decode([]))).toBe("")
+    expect(Effect.runSync(Effect.fromResult(Utf8.decode([])))).toBe("")
   })
 
   it('returns "hello world" for [104, 101, 108, ...]', () => {
     expect(
       Effect.runSync(
-        Utf8.decode([104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100])
+        Effect.fromResult(
+          Utf8.decode([104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100])
+        )
       )
     ).toBe("hello world")
   })
 
   it('returns "\ud884\udf50" for [0xf0, 0xb1, 0x8d, 0x90]', () => {
-    expect(Effect.runSync(Utf8.decode([0xf0, 0xb1, 0x8d, 0x90]))).toBe(
-      "\ud884\udf50"
-    )
+    expect(
+      Effect.runSync(Effect.fromResult(Utf8.decode([0xf0, 0xb1, 0x8d, 0x90])))
+    ).toBe("\ud884\udf50")
   })
 
   it("fails for [255, 255, 255, 255] (invalid utf-8 sequence)", () => {
-    expect(() => Effect.runSync(Utf8.decode([255, 255, 255, 255]))).toThrow()
+    expect(() =>
+      Effect.runSync(Effect.fromResult(Utf8.decode([255, 255, 255, 255])))
+    ).toThrow()
   })
 })

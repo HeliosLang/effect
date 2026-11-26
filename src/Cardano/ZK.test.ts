@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import * as ZK from "./ZK.js"
 import * as Uplc from "./Uplc/index.js"
+import * as ZK from "./ZK.js"
 
 const verificationKey: ZK.VerificationKey = {
   alphaG1: new Uint8Array([1]),
@@ -89,10 +89,7 @@ describe("Cardano.ZK", () => {
     const inputValues = {
       xs: [1n, 2n]
     }
-    const InputValues = Schema.Record({
-      key: Schema.String,
-      value: ZK.InputValue
-    })
+    const InputValues = Schema.Record(Schema.String, ZK.InputValue)
     const encoded = Schema.encodeSync(InputValues)(inputValues)
     const decoded = Schema.decodeSync(InputValues)(encoded)
 

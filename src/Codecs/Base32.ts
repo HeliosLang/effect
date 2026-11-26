@@ -1,4 +1,5 @@
-import { Encoding, Either } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as Bits from "./Bits.js"
 
 export interface Base32 {
@@ -10,13 +11,17 @@ export interface Base32 {
    * @param encoded
    * @returns array of bytes
    */
-  decode(encoded: string): Either.Either<Uint8Array, Encoding.DecodeException>
+  decode(
+    encoded: string
+  ): Result.Result<Uint8Array, EncodingError.EncodingError>
 
   /**
    * @param encoded
    * @returns array of numbers in range [0,32)
    */
-  decodeRaw(encoded: string): Either.Either<number[], Encoding.DecodeException>
+  decodeRaw(
+    encoded: string
+  ): Result.Result<number[], EncodingError.EncodingError>
 
   /**
    * @param bytes
@@ -106,16 +111,18 @@ class Base32Impl implements Base32 {
    * @param encoded
    * @returns
    */
-  decode(encoded: string): Either.Either<Uint8Array, Encoding.DecodeException> {
+  decode(
+    encoded: string
+  ): Result.Result<Uint8Array, EncodingError.EncodingError> {
     const writer = Bits.makeWriter()
 
     const rawResult = this.decodeRaw(encoded)
 
-    if (Either.isLeft(rawResult)) {
-      return Either.left(rawResult.left)
+    if (Result.isFailure(rawResult)) {
+      return Result.fail(rawResult.failure)
     }
 
-    const raw = rawResult.right
+    const raw = rawResult.success
 
     const n = raw.length
 
@@ -137,7 +144,7 @@ class Base32Impl implements Base32 {
 
     const result = writer.finalize(false)
 
-    return Either.right(new Uint8Array(result))
+    return Result.succeed(new Uint8Array(result))
   }
 
   /**
@@ -146,14 +153,14 @@ class Base32Impl implements Base32 {
    */
   decodeRaw(
     encoded: string
-  ): Either.Either<number[], Encoding.DecodeException> {
+  ): Result.Result<number[], EncodingError.EncodingError> {
     const trimResult = trim(encoded, this.padChar, this.strict)
 
-    if (Either.isLeft(trimResult)) {
-      return Either.left(trimResult.left)
+    if (Result.isFailure(trimResult)) {
+      return Result.fail(trimResult.failure)
     }
 
-    encoded = trimResult.right
+    encoded = trimResult.success
 
     const n = encoded.length
 
@@ -164,8 +171,8 @@ class Base32Impl implements Base32 {
 
       if (c == this.padChar) {
         // TODO: yield with Effect
-        return Either.left(
-          Encoding.DecodeException(
+        return Result.fail(
+          DecodeException(
             encoded,
             `Unexpected padding character '${c}' at position ${i}`
           )
@@ -175,8 +182,8 @@ class Base32Impl implements Base32 {
       const code = this.alphabet.indexOf(c.toLowerCase())
 
       if (code < 0) {
-        return Either.left(
-          Encoding.DecodeException(
+        return Result.fail(
+          DecodeException(
             encoded,
             `Invalid base32 character '${c}' at position ${i}`
           )
@@ -185,11 +192,8 @@ class Base32Impl implements Base32 {
         const nBitsExtra = n * 5 - Math.floor((n * 5) / 8) * 8
 
         if ((((1 << nBitsExtra) - 1) & code) != 0) {
-          return Either.left(
-            Encoding.DecodeException(
-              encoded,
-              `Invalid base32 final character '${c}'`
-            )
+          return Result.fail(
+            DecodeException(encoded, `Invalid base32 final character '${c}'`)
           )
         }
       }
@@ -197,7 +201,7 @@ class Base32Impl implements Base32 {
       res.push(code)
     }
 
-    return Either.right(res)
+    return Result.succeed(res)
   }
 
   /**
@@ -306,7 +310,7 @@ function trim(
   encoded: string,
   padChar: string,
   strict: boolean
-): Either.Either<string, Encoding.DecodeException> {
+): Result.Result<string, EncodingError.EncodingError> {
   if (padChar.length == 1) {
     let n = encoded.length
 
@@ -316,11 +320,8 @@ function trim(
 
     // length alignment is only checked if there are some padding characters at the end
     if ((strict || n < encoded.length) && encoded.length % 8 != 0) {
-      return Either.left(
-        Encoding.DecodeException(
-          encoded,
-          "Invalid length (expected multiple of 8)"
-        )
+      return Result.fail(
+        DecodeException(encoded, "Invalid length (expected multiple of 8)")
       )
     }
 
@@ -328,8 +329,8 @@ function trim(
 
     if (nPad != 0) {
       if (nPad != 6 && nPad != 4 && nPad != 3 && nPad != 1) {
-        return Either.left(
-          Encoding.DecodeException(
+        return Result.fail(
+          DecodeException(
             encoded,
             "Invalid number of base32 padding characters"
           )
@@ -337,8 +338,17 @@ function trim(
       }
     }
 
-    return Either.right(encoded.slice(0, n))
+    return Result.succeed(encoded.slice(0, n))
   } else {
-    return Either.right(encoded)
+    return Result.succeed(encoded)
   }
+}
+
+function DecodeException(input: unknown, message: string) {
+  return new EncodingError.EncodingError({
+    kind: "Decode",
+    module: "Base32",
+    input,
+    message
+  })
 }

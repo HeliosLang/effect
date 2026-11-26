@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Effect, Result } from "effect"
 import { runSync } from "effect/Effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cek from "./Cek.js"
@@ -11,17 +11,21 @@ import * as Type from "./Type.js"
 describe("Uplc.Script.decodeRoot", () => {
   it("is able to decode simple v1 script", () => {
     runSync(
-      Script.decode(1)("4e4d01000033222220051200120011").pipe(
-        Either.flatMap((script) => Term.decodeRoot(script.root))
+      Effect.fromResult(
+        Script.decode(1)("4e4d01000033222220051200120011").pipe(
+          Result.flatMap((script) => Term.decodeRoot(script.root))
+        )
       )
     )
   })
 
   it("is able to decode slightly larger v1 script", () => {
     runSync(
-      Script.decode(1)(
-        "581e581c01000033223232222350040071235002353003001498498480048005"
-      ).pipe(Either.flatMap((script) => Term.decodeRoot(script.root)))
+      Effect.fromResult(
+        Script.decode(1)(
+          "581e581c01000033223232222350040071235002353003001498498480048005"
+        ).pipe(Result.flatMap((script) => Term.decodeRoot(script.root)))
+      )
     )
   })
 })
@@ -1777,7 +1781,7 @@ describe("Uplc.Script.eval() for V1", () => {
   conformanceTests.forEach(
     ({ description, mem, cpu, result: expectedResult, cborHex, era }) => {
       it(`ok for ${description}`, () => {
-        const script: Script.Script = Either.getOrThrow(
+        const script: Script.Script = Result.getOrThrow(
           Script.decode(1)(cborHex)
         )
 
@@ -1788,7 +1792,7 @@ describe("Uplc.Script.eval() for V1", () => {
             era == "conway" ? Cost.PARAMS_V1_CONWAY : Cost.PARAMS_V1_BABBAGE
           )
         )
-        const resultValue: Cek.Value = Either.getOrThrow(result.value)
+        const resultValue: Cek.Value = Result.getOrThrow(result.value)
 
         expect(resultValue).toEqual(expectedResult)
         expect(result.cost.mem).toBe(mem)
@@ -1844,6 +1848,6 @@ describe("Uplc.Script.eval() for V1", () => {
 //
 //    const result = runSync(Script.eval(script, [{data: correctScriptContext}], Cost.PARAMS_V3_CONWAY))
 //
-//    expect(result.value._tag).toBe("Right")
+//    expect(result.value._tag).toBe("Success")
 //  })
 //})

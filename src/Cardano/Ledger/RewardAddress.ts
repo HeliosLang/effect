@@ -1,7 +1,8 @@
-import { Effect, Either, ParseResult, Schema } from "effect"
-import * as Bytes from "../../Codecs/Bytes.js"
+import { Effect, Result, Schema, SchemaGetter } from "effect"
 import * as Bech32 from "../../Codecs/Bech32.js"
+import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import { IsMainnet } from "../Network/IsMainnet.js"
 import * as Data from "../Uplc/Data.js"
 import * as Credential from "./Credential.js"
@@ -17,25 +18,29 @@ export function isValid(addr: string): boolean {
 }
 
 export const RewardAddress = Schema.String.pipe(
-  Schema.filter((addr: string) => {
-    return isValid(addr) || "Invalid Cardano RewardAddress"
-  }),
+  Schema.check(
+    Schema.makeFilter((addr: string) => {
+      return isValid(addr) || "Invalid Cardano RewardAddress"
+    })
+  ),
   Schema.brand("RewardAddress")
 )
 
-export type RewardAddress = Schema.Schema.Type<typeof RewardAddress>
+export type RewardAddress = typeof RewardAddress.Type
 
-export const FromUplcData = Schema.transformOrFail(
+export const FromUplcData = schemaTransform(
   Data.EnumVariant(0, { credential: Credential.FromUplcData }),
-  Schema.typeSchema(RewardAddress),
+  Schema.toType(RewardAddress),
   {
-    strict: true,
-    decode: ({ credential }) =>
-      IsMainnet.pipe(Effect.map((isMainnet) => make(isMainnet, credential))),
-    encode: (address: RewardAddress) => {
-      const { credential } = Effect.runSync(decodeInternal(address))
-      return ParseResult.succeed({ credential })
-    }
+    decode: SchemaGetter.transformEffect(({ credential }) =>
+      IsMainnet.pipe(Effect.map((isMainnet) => make(isMainnet, credential)))
+    ),
+    encode: SchemaGetter.transformEffect((address: RewardAddress) => {
+      const { credential } = Effect.runSync(
+        Effect.fromResult(decodeInternal(address))
+      )
+      return Effect.succeed({ credential })
+    })
   }
 )
 
@@ -67,7 +72,7 @@ function makeBytes(isMainnet: boolean, cred: Credential.Credential): number[] {
 }
 
 const decodeInternal = (bytes: Bytes.BytesLike) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     if (typeof bytes == "string" && bytes.startsWith("stake")) {
       bytes = (yield* Bech32.decode(bytes)).bytes
     }
@@ -98,7 +103,7 @@ const decodeInternal = (bytes: Bytes.BytesLike) =>
           )
         }
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(
             Bytes.makeStream(bytes),
             `invalid Staking Address header ${head}`
@@ -111,14 +116,14 @@ export const decode = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<RewardAddress> =>
   decodeInternal(bytes).pipe(
-    Either.map(({ isMainnet, credential }) => make(isMainnet, credential)),
-    Either.mapLeft((e) => {
-      if (e._tag == "ParseError") {
+    Result.map(({ isMainnet, credential }) => make(isMainnet, credential)),
+    Result.mapError((e) => {
+      if (e._tag == "SchemaError") {
         return new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `invalid hash (${e.message}`
         )
-      } else if (e._tag == "DecodeException") {
+      } else if (e._tag == "EncodingError") {
         return new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `bech32 decoding failed (${e.message})`
@@ -134,7 +139,7 @@ export function encode(addr: RewardAddress): number[] {
 }
 
 export function bytes(address: RewardAddress): number[] {
-  return Either.getOrThrow(Bech32.decode(address)).bytes
+  return Result.getOrThrow(Bech32.decode(address)).bytes
 }
 
 export function isMainnet(address: RewardAddress): boolean {
@@ -142,7 +147,7 @@ export function isMainnet(address: RewardAddress): boolean {
 }
 
 export function credential(address: RewardAddress): Credential.Credential {
-  return Either.getOrThrow(decodeInternal(address)).credential
+  return Result.getOrThrow(decodeInternal(address)).credential
 }
 
 export function compare(a: RewardAddress, b: RewardAddress): number {

@@ -1,4 +1,4 @@
-import { Either, Schema } from "effect"
+import { Result, Schema } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import { Cost, Data } from "../Uplc/index.js"
@@ -9,7 +9,7 @@ export const Minting = Schema.TaggedStruct("Minting", {
   cost: Cost.Cost
 })
 
-export type Minting = Schema.Schema.Type<typeof Minting>
+export type Minting = typeof Minting.Type
 
 export const Spending = Schema.TaggedStruct("Spending", {
   inputIndex: Schema.Number,
@@ -17,7 +17,7 @@ export const Spending = Schema.TaggedStruct("Spending", {
   cost: Cost.Cost
 })
 
-export type Spending = Schema.Schema.Type<typeof Spending>
+export type Spending = typeof Spending.Type
 
 export const Rewarding = Schema.TaggedStruct("Rewarding", {
   withdrawalIndex: Schema.Number,
@@ -25,7 +25,7 @@ export const Rewarding = Schema.TaggedStruct("Rewarding", {
   cost: Cost.Cost
 })
 
-export type Rewarding = Schema.Schema.Type<typeof Rewarding>
+export type Rewarding = typeof Rewarding.Type
 
 export const Certifying = Schema.TaggedStruct("Certifying", {
   dcertIndex: Schema.Number,
@@ -33,11 +33,11 @@ export const Certifying = Schema.TaggedStruct("Certifying", {
   cost: Cost.Cost
 })
 
-export type Certifying = Schema.Schema.Type<typeof Certifying>
+export type Certifying = typeof Certifying.Type
 
-export const Redeemer = Schema.Union(Minting, Spending, Rewarding, Certifying)
+export const Redeemer = Schema.Union([Minting, Spending, Rewarding, Certifying])
 
-export type Redeemer = Schema.Schema.Type<typeof Redeemer>
+export type Redeemer = typeof Redeemer.Type
 
 /**
  * @param a
@@ -106,7 +106,7 @@ export function compare(a: Redeemer, b: Redeemer): number {
 }
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Redeemer> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const [tag, decodeItem] = yield* Cbor.decodeTagged(bytes)
 
     switch (tag) {
@@ -140,7 +140,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Redeemer> =>
           cost: yield* decodeItem(Cost.decode)
         }
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(
             Bytes.makeStream(bytes),
             `unhandled Redeemer tag ${tag}`

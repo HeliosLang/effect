@@ -1,6 +1,7 @@
-import { Either, Schema } from "effect"
+import { Result, Schema, SchemaGetter } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import * as TxHash from "./TxHash.js"
 
@@ -19,68 +20,69 @@ export function isValid(ref: string): ref is UTxORef {
   return /^[0-9a-fA-F]+$/.test(txHash)
 }
 
-export const UTxORef = Schema.transform(
+export const UTxORef = schemaTransform(
   Schema.String,
   Schema.String.pipe(
-    Schema.filter((id: string) => isValid(id) || "Invalid Cardano UTxORef"),
+    Schema.check(
+      Schema.makeFilter(
+        (id: string) => isValid(id) || "Invalid Cardano UTxORef"
+      )
+    ),
     Schema.brand("UTxORef")
   ),
   {
-    strict: false,
-    decode: (s) => s.split("#").join(""),
-    encode: (s) => s
+    decode: SchemaGetter.transform((s) => s.split("#").join("")),
+    encode: SchemaGetter.transform((s) => s)
   }
 )
 
-export type UTxORef = Schema.Schema.Type<typeof UTxORef>
+export type UTxORef = typeof UTxORef.Type
 
 export function make(txHash: TxHash.TxHash, index: number | bigint): UTxORef {
   return (txHash + index.toString()) as UTxORef
 }
 
-export const FromUplcData = Schema.transform(
+export const FromUplcData = schemaTransform(
   Data.EnumVariant(0, {
     txHash: TxHash.FromUplcData,
     index: Data.Int
   }),
   UTxORef,
   {
-    strict: true,
-    decode: ({ txHash, index: index }) => {
+    decode: SchemaGetter.transform(({ txHash, index: index }) => {
       return make(txHash, index)
-    },
-    encode: (ref) => {
+    }),
+    encode: SchemaGetter.transform((ref) => {
       return {
         txHash: txHash(ref as UTxORef),
         index: index(ref as UTxORef)
       }
-    }
+    })
   }
 )
 
-export const FromUplcDataV3 = Schema.transform(
+export const FromUplcDataV3 = schemaTransform(
   Data.EnumVariant(0, {
     txHash: TxHash.FromUplcDataV3,
     index: Data.Int
   }),
   UTxORef,
   {
-    strict: true,
-    decode: ({ txHash, index: index }) => {
+    decode: SchemaGetter.transform(({ txHash, index: index }) => {
       return make(txHash, index)
-    },
-    encode: (ref) => {
+    }),
+    encode: SchemaGetter.transform((ref) => {
       return {
         txHash: txHash(ref as UTxORef),
         index: index(ref as UTxORef)
       }
-    }
+    })
   }
 )
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<UTxORef> =>
   Cbor.decodeTuple([TxHash.decode, Cbor.decodeInt])(bytes).pipe(
-    Either.map(([txId, utxoIdx]) => make(txId, utxoIdx))
+    Result.map(([txId, utxoIdx]) => make(txId, utxoIdx))
   )
 
 export function encode(ref: UTxORef): number[] {

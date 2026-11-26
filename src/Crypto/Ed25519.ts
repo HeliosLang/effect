@@ -1,4 +1,5 @@
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as Bits from "../Codecs/Bits.js"
 import * as Bytes from "../Codecs/Bytes.js"
 import * as LittleEndian from "../Codecs/LittleEndian.js"
@@ -21,7 +22,7 @@ import { FieldHelper, ScalarField } from "./Field.js"
 export function decodeScalar(
   bytes: Uint8Array,
   truncate: boolean = false
-): Either.Either<bigint, Encoding.DecodeException> {
+): Result.Result<bigint, EncodingError.EncodingError> {
   if (truncate) {
     bytes = bytes.slice(0, 32)
 
@@ -40,7 +41,7 @@ export function decodeScalar(
  */
 export function decodePrivateKey(
   bytes: Uint8Array
-): Either.Either<bigint, Encoding.DecodeException> {
+): Result.Result<bigint, EncodingError.EncodingError> {
   return decodeScalar(bytes, true)
 }
 
@@ -64,11 +65,11 @@ export function encodeScalar(x: bigint): Uint8Array {
  */
 export const decodePoint = (
   bytes: Uint8Array
-): Either.Either<Point2I, Encoding.DecodeException> =>
-  Either.gen(function* () {
+): Result.Result<Point2I, EncodingError.EncodingError> =>
+  Result.gen(function* () {
     if (bytes.length != 32) {
-      return yield* Either.left(
-        Encoding.DecodeException(
+      return yield* Result.fail(
+        DecodeException(
           Bytes.toHex(bytes),
           `expected 32 bytes for encoded point, got ${bytes.length}`
         )
@@ -79,7 +80,7 @@ export const decodePoint = (
     tmp[31] = tmp[31] & 0b01111111
 
     // here we know that `tmp` isn't empty, so `decodeScalar()` can't throw an error
-    const y = Either.getOrThrow(decodeScalar(tmp))
+    const y = Result.getOrThrow(decodeScalar(tmp))
     const finalBit = Bits.getBit(Array.from(bytes), 255)
 
     const y2 = y * y
@@ -377,7 +378,7 @@ const algorithm = /* @__PURE__ */ (() =>
 export function derivePublicKey(
   privateKey: Uint8Array,
   hashPrivateKey: boolean = true
-): Either.Either<Uint8Array, BadPrivateKeyLength> {
+): Result.Result<Uint8Array, BadPrivateKeyLength> {
   return algorithm.derivePublicKey(privateKey, hashPrivateKey)
 }
 
@@ -395,7 +396,7 @@ export function sign(
   message: Uint8Array,
   privateKey: Uint8Array,
   hashPrivateKey: boolean = true
-): Either.Either<Uint8Array, BadPrivateKeyLength> {
+): Result.Result<Uint8Array, BadPrivateKeyLength> {
   return algorithm.sign(message, privateKey, hashPrivateKey)
 }
 
@@ -416,6 +417,15 @@ export function verify(
   signature: Uint8Array,
   message: Uint8Array,
   publicKey: Uint8Array
-): Either.Either<boolean, BadSignatureLength | BadPublicKeyLength> {
+): Result.Result<boolean, BadSignatureLength | BadPublicKeyLength> {
   return algorithm.verify(signature, message, publicKey)
+}
+
+function DecodeException(input: unknown, message: string) {
+  return new EncodingError.EncodingError({
+    kind: "Decode",
+    module: "Ed25519",
+    input,
+    message
+  })
 }

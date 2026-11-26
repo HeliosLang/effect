@@ -1,4 +1,5 @@
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import { DecodeException } from "./Bytes.js"
 
 /**
@@ -12,9 +13,9 @@ import { DecodeException } from "./Bytes.js"
  */
 export function decode(
   bytes: number[] | Uint8Array
-): Either.Either<bigint, Encoding.DecodeException> {
+): Result.Result<bigint, EncodingError.EncodingError> {
   if (bytes.length == 0) {
-    return Either.left(DecodeException(bytes, "Empty bytes"))
+    return Result.fail(DecodeException(bytes, "Empty bytes"))
   }
 
   let p = 1n
@@ -24,7 +25,7 @@ export function decode(
     const b = bytes[i]
 
     if (b < 0 || b > 255 || b % 1.0 != 0.0) {
-      return Either.left(
+      return Result.fail(
         DecodeException(bytes, `Invalide bytes '${b}' at position ${i}`)
       )
     }
@@ -34,7 +35,7 @@ export function decode(
     p *= 256n
   }
 
-  return Either.right(total)
+  return Result.succeed(total)
 }
 
 /**

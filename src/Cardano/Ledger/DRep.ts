@@ -1,41 +1,41 @@
-import { Either, Schema } from "effect"
+import { Result, Schema, SchemaGetter } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import * as Credential from "./Credential.js"
 import * as PubKeyHash from "./PubKeyHash.js"
 import * as ValidatorHash from "./ValidatorHash.js"
 
-export const DRep = Schema.Union(
+export const DRep = Schema.Union([
   Schema.TaggedStruct("Credential", {
     credential: Credential.Credential
   }),
   Schema.TaggedStruct("AlwaysAbstain", {}),
   Schema.TaggedStruct("AlwaysNoConfidence", {})
-)
+])
 
-export type DRep = Schema.Schema.Type<typeof DRep>
+export type DRep = typeof DRep.Type
 
 export const alwaysAbstain: DRep = { _tag: "AlwaysAbstain" }
 
 export const alwaysNoConfidence: DRep = { _tag: "AlwaysNoConfidence" }
 
-export const FromUplcData = Schema.transform(
+export const FromUplcData = schemaTransform(
   Data.Enum({
     Credential: { credential: Credential.FromUplcData },
     AlwaysAbstain: {},
     AlwaysNoConfidence: {}
   }),
-  Schema.typeSchema(DRep),
+  Schema.toType(DRep),
   {
-    strict: true,
-    decode: (drep) => drep,
-    encode: (drep) => drep
+    decode: SchemaGetter.transform((drep) => drep),
+    encode: SchemaGetter.transform((drep) => drep)
   }
-) as Schema.Schema<DRep, Data.Data>
+) as Schema.Codec<DRep, Data.Data>
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<DRep> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
     const [tag, decodeItem] = yield* Cbor.decodeTagged(stream)
 
@@ -59,7 +59,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<DRep> =>
       case 3:
         return alwaysNoConfidence
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(stream, `unexpected DRep tag '${tag}'`)
         )
     }

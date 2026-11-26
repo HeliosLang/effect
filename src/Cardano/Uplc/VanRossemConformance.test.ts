@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import { runSync } from "effect/Effect"
 import * as Cost from "./Cost.js"
 import * as Script from "./Script.js"
@@ -36,7 +36,9 @@ const fixturePaths = Array.from(
 ).sort()
 
 if (fixturePaths.length != 131) {
-  throw new Error(`expected 131 Van Rossem fixtures, found ${fixturePaths.length}`)
+  throw new Error(
+    `expected 131 Van Rossem fixtures, found ${fixturePaths.length}`
+  )
 }
 
 describe("Van Rossem UPLC conformance", () => {
@@ -51,24 +53,20 @@ describe("Van Rossem UPLC conformance", () => {
         Bun.file(budgetPath).text()
       ])
       const result = runSync(
-        Script.eval(
-          { version: 3, root },
-          undefined,
-          CONFORMANCE_COST_PARAMS
-        )
+        Script.eval({ version: 3, root }, undefined, CONFORMANCE_COST_PARAMS)
       )
       const expectedText = new TextDecoder().decode(expectedBytes).trim()
 
       if (expectedText == FAILURE) {
-        expect(Either.isLeft(result.value)).toBeTrue()
+        expect(Result.isFailure(result.value)).toBeTrue()
       } else {
-        const expectedTerm = Either.getOrThrow(Term.decodeRoot(expectedBytes))
+        const expectedTerm = Result.getOrThrow(Term.decodeRoot(expectedBytes))
 
         if (expectedTerm._tag != "Const") {
           throw new Error("expected conformance result to be a constant")
         }
 
-        expect(Either.getOrThrow(result.value)).toEqual(expectedTerm)
+        expect(Result.getOrThrow(result.value)).toEqual(expectedTerm)
       }
 
       if (budgetSource.trim() != FAILURE) {

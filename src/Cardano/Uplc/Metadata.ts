@@ -1,4 +1,4 @@
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import type { Term } from "./Term.js"
@@ -71,7 +71,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Metadata> =>
     4: Cbor.decodeMap(Cbor.decodeIntAsNumber, Cbor.decodeString),
     5: Cbor.decodeMap(Cbor.decodeIntAsNumber, Cbor.decodeString)
   })(bytes).pipe(
-    Either.map(
+    Result.map(
       ({
         0: sourceNames,
         1: sourceSpans,

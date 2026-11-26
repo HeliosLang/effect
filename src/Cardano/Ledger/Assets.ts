@@ -1,38 +1,37 @@
-import { Effect, Either, Schema } from "effect"
+import { Effect, Result, Schema, SchemaGetter } from "effect"
 import { TaggedError } from "effect/Data" // imported like this to avoid name conflict with Data from Uplc
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import * as AssetClass from "./AssetClass.js"
 import * as MintingPolicy from "./MintingPolicy.js"
 
-export const Assets = Schema.Record({
-  key: Schema.String, // can sadly not use AssetClass.AssetClass here
-  value: Schema.BigIntFromSelf
-}).pipe(
-  Schema.filter((assets) => {
-    for (const key in assets) {
-      if (!AssetClass.isValid(key)) {
-        return `Invalid AssetClass ${key}`
+export const Assets = Schema.Record(Schema.String, Schema.BigInt).pipe(
+  Schema.check(
+    Schema.makeFilter((assets) => {
+      for (const key in assets) {
+        if (!AssetClass.isValid(key)) {
+          return `Invalid AssetClass ${key}`
+        }
       }
-    }
 
-    return true
-  })
+      return true
+    })
+  )
 )
 
-export type Assets = Schema.Schema.Type<typeof Assets>
+export type Assets = typeof Assets.Type
 
 export const FromUplcData = (sortTokens: boolean = false) =>
-  Schema.transform(
+  schemaTransform(
     Data.PairArray(
       MintingPolicy.FromUplcData,
       Data.PairArray(Data.Hex, Data.BigInt)
     ),
     Assets,
     {
-      strict: true,
-      decode: (outer) => {
+      decode: SchemaGetter.transform((outer) => {
         const assets: Record<string, bigint> = {}
 
         for (const [policy, inner] of outer) {
@@ -42,8 +41,8 @@ export const FromUplcData = (sortTokens: boolean = false) =>
         }
 
         return assets
-      },
-      encode: (assets) => {
+      }),
+      encode: SchemaGetter.transform((assets) => {
         const outer = nestedRecords(assets)
 
         return Object.entries(outer).map(([policy, inner]) => {
@@ -54,11 +53,11 @@ export const FromUplcData = (sortTokens: boolean = false) =>
           }
 
           return [
-            Effect.runSync(MintingPolicy.make(policy)),
+            Effect.runSync(Effect.fromResult(MintingPolicy.make(policy))),
             tokenQtys
           ] as const
         })
-      }
+      })
     }
   )
 
@@ -89,7 +88,7 @@ function nestedRecords(assets: Assets): Record<string, Record<string, bigint>> {
 }
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Assets> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
 
     if (Cbor.isTuple(bytes)) {
@@ -109,7 +108,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Assets> =>
 
       for (const [policy, inner] of otherAssets) {
         if (policy == "") {
-          return yield* Either.left(
+          return yield* Result.fail(
             new Cbor.DecodeError(
               stream,
               "unexpected ADA assetclass in encoded non-ADA assets"
@@ -135,7 +134,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Assets> =>
 
       for (const [policy, inner] of otherAssets) {
         if (policy == "") {
-          return yield* Either.left(
+          return yield* Result.fail(
             new Cbor.DecodeError(
               stream,
               "unexpected ADA assetclass in encoded non-ADA assets"
@@ -345,7 +344,9 @@ export class SomeNonPositive extends TaggedError(
   "Cardano.Ledger.Assets.SomeNonPositive"
 )<{ message: string }> {
   constructor(assetClass: AssetClass.AssetClass, qty: bigint) {
-    super({ message: `Some assets have quantities <= 0 (assetClass ${assetClass} qty is ${qty})` })
+    super({
+      message: `Some assets have quantities <= 0 (assetClass ${assetClass} qty is ${qty})`
+    })
   }
 }
 
@@ -354,7 +355,9 @@ export function assertAllPositive(assets: Assets) {
     const qty = assets[assetClass]
 
     if (qty <= 0n) {
-      return Effect.fail(new SomeNonPositive(assetClass as AssetClass.AssetClass, qty))
+      return Effect.fail(
+        new SomeNonPositive(assetClass as AssetClass.AssetClass, qty)
+      )
     }
   }
 

@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Either, Schema } from "effect"
+import { Context, Data, Effect, Result, Schema } from "effect"
 import * as Uplc from "./Uplc/index.js"
 
 export const fieldModulus =
@@ -9,16 +9,16 @@ export const ProverInput = Schema.Struct({
   type: Schema.String
 })
 
-export type ProverInput = Schema.Schema.Type<typeof ProverInput>
+export type ProverInput = typeof ProverInput.Type
 
-export const WitnessInput = Schema.extend(
-  ProverInput,
-  Schema.Struct({
+export const WitnessInput = Schema.Struct({
+  ...ProverInput.fields,
+  ...Schema.Struct({
     captureId: Schema.String
-  })
-)
+  }).fields
+})
 
-export type WitnessInput = Schema.Schema.Type<typeof WitnessInput>
+export type WitnessInput = typeof WitnessInput.Type
 
 export const VerificationKey = Schema.Struct({
   alphaG1: Schema.Uint8ArrayFromHex,
@@ -28,7 +28,7 @@ export const VerificationKey = Schema.Struct({
   publicInputsG1: Schema.Array(Schema.Uint8ArrayFromHex)
 })
 
-export type VerificationKey = Schema.Schema.Type<typeof VerificationKey>
+export type VerificationKey = typeof VerificationKey.Type
 
 export type InputValue = bigint | boolean | Uint8Array | readonly InputValue[]
 
@@ -38,17 +38,17 @@ export type InputValueList = {
 
 type EncodedInputValue = string | boolean | readonly EncodedInputValue[]
 
-export const InputValue: Schema.Schema<InputValue, EncodedInputValue> =
-  Schema.Union(
-    Schema.BigInt,
+export const InputValue: Schema.Codec<InputValue, EncodedInputValue> =
+  Schema.Union([
+    Schema.BigIntFromString,
     Schema.Boolean,
     Schema.Uint8ArrayFromHex,
     Schema.Array(
       Schema.suspend(
-        (): Schema.Schema<InputValue, EncodedInputValue> => InputValue
+        (): Schema.Codec<InputValue, EncodedInputValue> => InputValue
       )
     )
-  )
+  ])
 
 /**
  * Describes the public/private inputs required by a prover.
@@ -66,7 +66,7 @@ export const ProverInputs = Schema.Struct({
   publicInputs: Schema.Array(ProverInput)
 })
 
-export type ProverInputs = Schema.Schema.Type<typeof ProverInputs>
+export type ProverInputs = typeof ProverInputs.Type
 
 /**
  * Minimal compiler artifact consumed by a proof engine.
@@ -80,7 +80,7 @@ export const Prover = Schema.Struct({
   constraints: Schema.Uint8ArrayFromHex
 })
 
-export type Prover = Schema.Schema.Type<typeof Prover>
+export type Prover = typeof Prover.Type
 
 /**
  * Compiler artifact with metadata needed to prepare proof inputs.
@@ -91,15 +91,15 @@ export type Prover = Schema.Schema.Type<typeof Prover>
  * - evaluator: verbose latest-version UPLC script bytes used to fill captured
  *   witness inputs before proving.
  */
-export const ProverWithMetadata = Schema.extend(
-  Prover,
-  Schema.Struct({
+export const ProverWithMetadata = Schema.Struct({
+  ...Prover.fields,
+  ...Schema.Struct({
     evaluator: Schema.optional(Schema.Uint8ArrayFromHex),
     inputs: ProverInputs
-  })
-)
+  }).fields
+})
 
-export type ProverWithMetadata = Schema.Schema.Type<typeof ProverWithMetadata>
+export type ProverWithMetadata = typeof ProverWithMetadata.Type
 
 /**
  * Minimal proof-engine artifact with derived key material.
@@ -107,17 +107,15 @@ export type ProverWithMetadata = Schema.Schema.Type<typeof ProverWithMetadata>
  * `provingKey` is used to create proofs for this circuit, while
  * `verificationKey` is public material used to verify those proofs.
  */
-export const ProverWithDerivedKeys = Schema.extend(
-  Prover,
-  Schema.Struct({
+export const ProverWithDerivedKeys = Schema.Struct({
+  ...Prover.fields,
+  ...Schema.Struct({
     provingKey: Schema.Uint8ArrayFromHex,
     verificationKey: VerificationKey
-  })
-)
+  }).fields
+})
 
-export type ProverWithDerivedKeys = Schema.Schema.Type<
-  typeof ProverWithDerivedKeys
->
+export type ProverWithDerivedKeys = typeof ProverWithDerivedKeys.Type
 
 type DerivedKeys = Pick<ProverWithDerivedKeys, "provingKey" | "verificationKey">
 
@@ -215,10 +213,10 @@ export type ProofEngineService = {
   ) => Effect.Effect<boolean, ZKError>
 }
 
-export class ProofEngine extends Context.Tag("Cardano.ZK.ProofEngine")<
+export class ProofEngine extends Context.Service<
   ProofEngine,
   ProofEngineService
->() {}
+>()("Cardano.ZK.ProofEngine") {}
 
 export const setup = (
   prover: ProverWithMetadata
@@ -351,8 +349,8 @@ const evaluate = (
       )
     )
 
-    if (Either.isLeft(result.value)) {
-      return yield* Effect.fail(new EvaluatorFailed(result.value.left.error))
+    if (Result.isFailure(result.value)) {
+      return yield* Effect.fail(new EvaluatorFailed(result.value.failure.error))
     }
 
     const capturedWitnessValue: Record<string, InputValue> = {}

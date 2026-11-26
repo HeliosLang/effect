@@ -1,4 +1,5 @@
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as BigEndian from "./BigEndian.js"
 import * as Bytes from "./Bytes.js"
 
@@ -13,12 +14,12 @@ import * as Bytes from "./Bytes.js"
  */
 export function decode(
   bytes: Bytes.BytesLike
-): Either.Either<bigint, Encoding.DecodeException> {
+): Result.Result<bigint, EncodingError.EncodingError> {
   return BigEndian.decode(Bytes.toArray(bytes).reverse())
 }
 
 export function decodeOrThrow(bytes: Bytes.BytesLike): bigint {
-  return Either.getOrThrow(decode(bytes))
+  return Result.getOrThrow(decode(bytes))
 }
 
 /**

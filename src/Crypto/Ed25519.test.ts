@@ -4,9 +4,9 @@ import * as Bytes from "../Codecs/Bytes.js"
 import * as Utf8 from "../Codecs/Utf8.js"
 import { CurveHelper } from "./Curve.js"
 import * as Ed25519 from "./Ed25519.js"
-import * as Sha2_512 from "./Sha2_512.js"
 import { EdDSA } from "./EdDSA.js"
 import { FieldHelper, ScalarField } from "./Field.js"
+import * as Sha2_512 from "./Sha2_512.js"
 
 const affineAlgorithm = new EdDSA(
   Ed25519.affineCurve,
@@ -43,35 +43,47 @@ describe('Ed25519 for ""', () => {
 
   it(`generates publicKey ##d7..1a for privateKey #9d..60`, () => {
     expect(
-      Effect.runSync(extendedAlgorithm.derivePublicKey(privateKey))
+      Effect.runSync(
+        Effect.fromResult(extendedAlgorithm.derivePublicKey(privateKey))
+      )
     ).toEqual(expectedPublicKey)
   })
 
   it(`generates publicKey ##d7..1a for privateKey #9d..60 (affine)`, () => {
-    expect(Effect.runSync(affineAlgorithm.derivePublicKey(privateKey))).toEqual(
-      expectedPublicKey
-    )
+    expect(
+      Effect.runSync(
+        Effect.fromResult(affineAlgorithm.derivePublicKey(privateKey))
+      )
+    ).toEqual(expectedPublicKey)
   })
 
   it(`signs as #7e..04 for privateKey #9d..60`, () => {
     expect(
-      Effect.runSync(extendedAlgorithm.sign(messageBytes, privateKey, true))
+      Effect.runSync(
+        Effect.fromResult(
+          extendedAlgorithm.sign(messageBytes, privateKey, true)
+        )
+      )
     ).toEqual(expectedSignature)
   })
 
   it(`signs as #7e..04 for privateKey #9d..60 (affine)`, () => {
     expect(
-      Effect.runSync(affineAlgorithm.sign(messageBytes, privateKey, true))
+      Effect.runSync(
+        Effect.fromResult(affineAlgorithm.sign(messageBytes, privateKey, true))
+      )
     ).toEqual(expectedSignature)
   })
 
   it(`returns true when verifying signature #7e..04`, () => {
     expect(
       Effect.runSync(
-        extendedAlgorithm.verify(
-          expectedSignature,
-          messageBytes,
-          expectedPublicKey
+        Effect.fromResult(
+          extendedAlgorithm.verify(
+            expectedSignature,
+            messageBytes,
+            expectedPublicKey
+          )
         )
       )
     ).toBe(true)
@@ -80,10 +92,12 @@ describe('Ed25519 for ""', () => {
   it(`returns true when verifying signature #7e..04 (affine)`, () => {
     expect(
       Effect.runSync(
-        affineAlgorithm.verify(
-          expectedSignature,
-          messageBytes,
-          expectedPublicKey
+        Effect.fromResult(
+          affineAlgorithm.verify(
+            expectedSignature,
+            messageBytes,
+            expectedPublicKey
+          )
         )
       )
     ).toBe(true)
@@ -92,10 +106,12 @@ describe('Ed25519 for ""', () => {
   it(`returns false when verifying different message`, () => {
     expect(
       Effect.runSync(
-        extendedAlgorithm.verify(
-          expectedSignature,
-          new Uint8Array([0, 0]),
-          expectedPublicKey
+        Effect.fromResult(
+          extendedAlgorithm.verify(
+            expectedSignature,
+            new Uint8Array([0, 0]),
+            expectedPublicKey
+          )
         )
       )
     ).toBe(false)
@@ -118,23 +134,31 @@ describe('Ed25519 for "Hello"', () => {
 
   it(`signs as #62..0a for privateKey #9d..60`, () => {
     expect(
-      Effect.runSync(extendedAlgorithm.sign(messageBytes, privateKey, true))
+      Effect.runSync(
+        Effect.fromResult(
+          extendedAlgorithm.sign(messageBytes, privateKey, true)
+        )
+      )
     ).toEqual(expectedSignature)
   })
 
   it(`signs as #62..0a for privateKey #9d..60 (affine)`, () => {
     expect(
-      Effect.runSync(affineAlgorithm.sign(messageBytes, privateKey, true))
+      Effect.runSync(
+        Effect.fromResult(affineAlgorithm.sign(messageBytes, privateKey, true))
+      )
     ).toEqual(expectedSignature)
   })
 
   it(`returns true when verifying signature #62..0a`, () => {
     expect(
       Effect.runSync(
-        extendedAlgorithm.verify(
-          expectedSignature,
-          messageBytes,
-          expectedPublicKey
+        Effect.fromResult(
+          extendedAlgorithm.verify(
+            expectedSignature,
+            messageBytes,
+            expectedPublicKey
+          )
         )
       )
     ).toBe(true)
@@ -143,10 +167,12 @@ describe('Ed25519 for "Hello"', () => {
   it(`returns true when verifying signature #62..0a (affine)`, () => {
     expect(
       Effect.runSync(
-        affineAlgorithm.verify(
-          expectedSignature,
-          messageBytes,
-          expectedPublicKey
+        Effect.fromResult(
+          affineAlgorithm.verify(
+            expectedSignature,
+            messageBytes,
+            expectedPublicKey
+          )
         )
       )
     ).toBe(true)
@@ -155,10 +181,12 @@ describe('Ed25519 for "Hello"', () => {
   it(`returns false when verifying different message`, () => {
     expect(
       Effect.runSync(
-        extendedAlgorithm.verify(
-          expectedSignature,
-          new Uint8Array([0, 0]),
-          expectedPublicKey
+        Effect.fromResult(
+          extendedAlgorithm.verify(
+            expectedSignature,
+            new Uint8Array([0, 0]),
+            expectedPublicKey
+          )
         )
       )
     ).toBe(false)
@@ -189,41 +217,59 @@ describe("Ed25519 nonce derivation", () => {
       offset += chunk.length
     }
 
-    return Effect.runSync(Ed25519.decodeScalar(Sha2_512.hashSync(bytes)))
+    return Effect.runSync(
+      Effect.fromResult(Ed25519.decodeScalar(Sha2_512.hashSync(bytes)))
+    )
   }
 
   it("uses the secret nonce prefix when signing extended private keys", () => {
-    const publicKey = Effect.runSync(Ed25519.derivePublicKey(privateKey, false))
+    const publicKey = Effect.runSync(
+      Effect.fromResult(Ed25519.derivePublicKey(privateKey, false))
+    )
     const otherPublicKey = Effect.runSync(
-      Ed25519.derivePublicKey(otherPrivateKey, false)
+      Effect.fromResult(Ed25519.derivePublicKey(otherPrivateKey, false))
     )
 
     expect(otherPublicKey).toEqual(publicKey)
 
-    const signature = Effect.runSync(Ed25519.sign(message, privateKey, false))
+    const signature = Effect.runSync(
+      Effect.fromResult(Ed25519.sign(message, privateKey, false))
+    )
     const otherSignature = Effect.runSync(
-      Ed25519.sign(message, otherPrivateKey, false)
+      Effect.fromResult(Ed25519.sign(message, otherPrivateKey, false))
     )
 
     expect(otherSignature).not.toEqual(signature)
-    expect(Effect.runSync(Ed25519.verify(signature, message, publicKey))).toBe(
-      true
-    )
     expect(
-      Effect.runSync(Ed25519.verify(otherSignature, message, publicKey))
+      Effect.runSync(
+        Effect.fromResult(Ed25519.verify(signature, message, publicKey))
+      )
+    ).toBe(true)
+    expect(
+      Effect.runSync(
+        Effect.fromResult(Ed25519.verify(otherSignature, message, publicKey))
+      )
     ).toBe(true)
   })
 
   it("doesn't expose the private scalar through a public-message nonce attack", () => {
     const curveHelper = new CurveHelper(Ed25519.extendedCurve)
     const scalarField = new FieldHelper(new ScalarField(Ed25519.N))
-    const publicKey = Effect.runSync(Ed25519.derivePublicKey(privateKey, false))
-    const signature = Effect.runSync(Ed25519.sign(message, privateKey, false))
+    const publicKey = Effect.runSync(
+      Effect.fromResult(Ed25519.derivePublicKey(privateKey, false))
+    )
+    const signature = Effect.runSync(
+      Effect.fromResult(Ed25519.sign(message, privateKey, false))
+    )
 
-    const privateScalar = Effect.runSync(Ed25519.decodePrivateKey(privateKey))
+    const privateScalar = Effect.runSync(
+      Effect.fromResult(Ed25519.decodePrivateKey(privateKey))
+    )
     const publicMessageNonce = hashToScalar(message)
     const challenge = hashToScalar(signature.slice(0, 32), publicKey, message)
-    const s = Effect.runSync(Ed25519.decodeScalar(signature.slice(32, 64)))
+    const s = Effect.runSync(
+      Effect.fromResult(Ed25519.decodeScalar(signature.slice(32, 64)))
+    )
 
     const recoveredWithPublicNonce = scalarField.multiply(
       scalarField.subtract(s, publicMessageNonce),

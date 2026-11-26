@@ -1,4 +1,5 @@
-import { Data, Either, Schema } from "effect"
+import { Data, Result, Schema } from "effect"
+import { zipWith } from "../ResultZipWith.js"
 import * as BigEndian from "./BigEndian.js"
 import * as Bytes from "./Bytes.js"
 import * as Float from "./Float.js"
@@ -8,28 +9,30 @@ import * as Utf8 from "./Utf8.js"
  * Schema that the checks that the Hex encoding is valid, and signals that the content should be decoded using Cbor
  */
 export const HexEncodedCbor = Schema.String.pipe(
-  Schema.pattern(/^(?:[0-9a-fA-F]{2})+$/, {
-    message: () => "Expected an even-length hex encoded CBOR string"
-  })
-).annotations({
+  Schema.check(
+    Schema.isPattern(/^(?:[0-9a-fA-F]{2})+$/, {
+      message: "Expected an even-length hex encoded CBOR string"
+    })
+  )
+).annotate({
   description: "Hex encoded CBOR bytes"
 })
 
 export type Decoder<T> = (
   stream: Bytes.Stream
-) => Either.Either<T, Bytes.EndOfStreamError | DecodeError>
+) => Result.Result<T, Bytes.EndOfStreamError | DecodeError>
 
 export type IndexedDecoder<T> = (
   stream: Bytes.Stream,
   index: number
-) => Either.Either<T, Bytes.EndOfStreamError | DecodeError>
+) => Result.Result<T, Bytes.EndOfStreamError | DecodeError>
 
-export type DecodeResult<T> = Either.Either<
+export type DecodeResult<T> = Result.Result<
   T,
   Bytes.EndOfStreamError | DecodeError
 >
 
-export type PeekResult<T> = Either.Either<T, Bytes.EndOfStreamError>
+export type PeekResult<T> = Result.Result<T, Bytes.EndOfStreamError>
 
 const FALSE_BYTE = 244 // m = 7, n = 20
 const TRUE_BYTE = 245 // m = 7, n = 21
@@ -52,13 +55,13 @@ export const decodeBool = (bytes: Bytes.BytesLike): DecodeResult<boolean> => {
   const stream = Bytes.makeStream(bytes)
 
   return stream.shiftOne().pipe(
-    Either.flatMap((b) => {
+    Result.flatMap((b) => {
       if (b == TRUE_BYTE) {
-        return Either.right(true)
+        return Result.succeed(true)
       } else if (b == FALSE_BYTE) {
-        return Either.right(false)
+        return Result.succeed(false)
       } else {
-        return Either.left(
+        return Result.fail(
           new DecodeError(stream, "unexpected non-boolean cbor object")
         )
       }
@@ -86,15 +89,15 @@ export function encodeBool(b: boolean): number[] {
 export const isBool = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == FALSE_BYTE || head.right == TRUE_BYTE
+  return head.success == FALSE_BYTE || head.success == TRUE_BYTE
 }
 
 const decodeIndefBytes = (stream: Bytes.Stream): DecodeResult<number[]> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     yield* stream.shiftOne()
 
     // multiple chunks
@@ -107,7 +110,7 @@ const decodeIndefBytes = (stream: Bytes.Stream): DecodeResult<number[]> =>
       const [, n] = yield* decodeDefHead(stream)
 
       if (n > 64n) {
-        return yield* Either.left(
+        return yield* Result.fail(
           new DecodeError(stream, "Bytearray chunk too large")
         )
       }
@@ -122,7 +125,7 @@ const decodeIndefBytes = (stream: Bytes.Stream): DecodeResult<number[]> =>
     const last = yield* stream.shiftOne()
 
     if (last != 255) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new DecodeError(stream, "invalid indef bytes termination byte")
       )
     }
@@ -132,9 +135,9 @@ const decodeIndefBytes = (stream: Bytes.Stream): DecodeResult<number[]> =>
 
 const decodeDefBytes = (stream: Bytes.Stream): DecodeResult<number[]> =>
   decodeDefHead(stream).pipe(
-    Either.flatMap(([m, n]): DecodeResult<number[]> => {
+    Result.flatMap(([m, n]): DecodeResult<number[]> => {
       if (m != 2) {
-        return Either.left(new DecodeError(stream, "Invalid def bytes"))
+        return Result.fail(new DecodeError(stream, "Invalid def bytes"))
       }
 
       return stream.shiftMany(Number(n))
@@ -197,11 +200,11 @@ export function encodeBytes(
 export const isBytes = (bytes: Bytes.BytesLike): boolean => {
   const m = peekMajorType(bytes)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
-  return m.right == 2
+  return m.success == 2
 }
 
 /**
@@ -213,17 +216,17 @@ export const isDefBytes = (bytes: Bytes.BytesLike): boolean => {
 
   const m = peekMajorType(stream)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
   const n = stream.peekOne()
 
-  if (Either.isLeft(n)) {
+  if (Result.isFailure(n)) {
     return false
   }
 
-  return m.right == 2 && n.right != 2 * 32 + 31
+  return m.success == 2 && n.success != 2 * 32 + 31
 }
 
 /**
@@ -233,11 +236,11 @@ export const isDefBytes = (bytes: Bytes.BytesLike): boolean => {
 export const isIndefBytes = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == 2 * 32 + 31
+  return head.success == 2 * 32 + 31
 }
 
 /**
@@ -277,7 +280,7 @@ export const decodeConstr =
           : never
     ]
   > =>
-    Either.gen(function* () {
+    Result.gen(function* () {
       const stream = Bytes.makeStream(bytes)
 
       const tag = yield* decodeConstrTag(stream)
@@ -288,7 +291,7 @@ export const decodeConstr =
             const decoder: Decoder<any> | undefined = fieldDecoder[i]
 
             if (decoder === undefined) {
-              return Either.left(
+              return Result.fail(
                 new DecodeError(
                   stream,
                   `expected ${fieldDecoder.length} fields, got more than ${i}`
@@ -305,7 +308,7 @@ export const decodeConstr =
 
       if (Array.isArray(fieldDecoder)) {
         if (res.length < fieldDecoder.length) {
-          return yield* Either.left(
+          return yield* Result.fail(
             new DecodeError(
               stream,
               `expected ${fieldDecoder.length} fields, only got ${res.length}`
@@ -337,7 +340,7 @@ export const decodeConstrLazy = (
 ): DecodeResult<[number, <T>(itemDecoder: Decoder<T>) => DecodeResult<T>]> => {
   const stream = Bytes.makeStream(bytes)
 
-  return Either.zipWith(
+  return zipWith(
     decodeConstrTag(stream),
     decodeListLazy(bytes),
     (tag, decodeField) => [tag, decodeField] as [number, any]
@@ -354,50 +357,50 @@ const decodeConstrTag = (bytes: Bytes.BytesLike): DecodeResult<number> => {
   // constr
   const head = decodeDefHead(stream)
 
-  if (Either.isLeft(head)) {
-    return Either.left(head.left)
+  if (Result.isFailure(head)) {
+    return Result.fail(head.failure)
   }
 
-  const [m, n] = head.right
+  const [m, n] = head.success
 
   if (m != 6) {
-    return Either.left(new DecodeError(stream, "Unexpected constr tag head"))
+    return Result.fail(new DecodeError(stream, "Unexpected constr tag head"))
   }
 
   if (n < 102n) {
-    return Either.left(
+    return Result.fail(
       new DecodeError(stream, `unexpected encoded constr tag ${n}`)
     )
   } else if (n == 102n) {
     const check = decodeDefHead(stream)
 
-    if (Either.isLeft(check)) {
-      return Either.left(check.left)
+    if (Result.isFailure(check)) {
+      return Result.fail(check.failure)
     }
 
-    const [mCheck, nCheck] = check.right
+    const [mCheck, nCheck] = check.success
 
     if (mCheck != 4 || nCheck != 2n) {
-      return Either.left(
+      return Result.fail(
         new DecodeError(stream, "Unexpected constr tag nested head")
       )
     }
 
-    return decodeInt(stream).pipe(Either.map(Number))
+    return decodeInt(stream).pipe(Result.map(Number))
   } else if (n < 121n) {
-    return Either.left(
+    return Result.fail(
       new DecodeError(stream, `unexpected encoded constr tag ${n}`)
     )
   } else if (n <= 127n) {
-    return Either.right(Number(n - 121n))
+    return Result.succeed(Number(n - 121n))
   } else if (n < 1280n) {
-    return Either.left(
+    return Result.fail(
       new DecodeError(stream, `unexpected encoded constr tag ${n}`)
     )
   } else if (n <= 1400n) {
-    return Either.right(Number(n - 1280n + 7n))
+    return Result.succeed(Number(n - 1280n + 7n))
   } else {
-    return Either.left(
+    return Result.fail(
       new DecodeError(stream, `unexpected encoded constr tag ${n}`)
     )
   }
@@ -445,11 +448,11 @@ function encodeConstrTag(tag: number): number[] {
 export const isConstr = (bytes: Bytes.BytesLike): boolean => {
   const head = decodeDefHead(Bytes.makeStream(bytes).copy())
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  const [m, n] = head.right
+  const [m, n] = head.success
 
   if (m != 6) {
     return false
@@ -464,9 +467,9 @@ const FLOAT64_HEAD = 251
 
 const decodeFloat16Body = (stream: Bytes.Stream): DecodeResult<number> =>
   stream.shiftMany(2).pipe(
-    Either.flatMap(Float.decodeFloat16),
-    Either.mapLeft((e) => {
-      return e._tag == "DecodeException"
+    Result.flatMap(Float.decodeFloat16),
+    Result.mapError((e) => {
+      return e._tag == "EncodingError"
         ? new DecodeError(stream, `failed to decode float16 (${e.message})`)
         : e
     })
@@ -474,9 +477,9 @@ const decodeFloat16Body = (stream: Bytes.Stream): DecodeResult<number> =>
 
 const decodeFloat32Body = (stream: Bytes.Stream): DecodeResult<number> =>
   stream.shiftMany(4).pipe(
-    Either.flatMap(Float.decodeFloat32),
-    Either.mapLeft((e) => {
-      return e._tag == "DecodeException"
+    Result.flatMap(Float.decodeFloat32),
+    Result.mapError((e) => {
+      return e._tag == "EncodingError"
         ? new DecodeError(stream, `failed to decode float32 (${e.message})`)
         : e
     })
@@ -484,9 +487,9 @@ const decodeFloat32Body = (stream: Bytes.Stream): DecodeResult<number> =>
 
 const decodeFloat64Body = (stream: Bytes.Stream): DecodeResult<number> =>
   stream.shiftMany(8).pipe(
-    Either.flatMap(Float.decodeFloat64),
-    Either.mapLeft((e) => {
-      return e._tag == "DecodeException"
+    Result.flatMap(Float.decodeFloat64),
+    Result.mapError((e) => {
+      return e._tag == "EncodingError"
         ? new DecodeError(stream, `failed to decode float64 (${e.message})`)
         : e
     })
@@ -500,7 +503,7 @@ export const decodeFloat = (bytes: Bytes.BytesLike): DecodeResult<number> => {
   const stream = Bytes.makeStream(bytes)
 
   return stream.shiftOne().pipe(
-    Either.flatMap((head) => {
+    Result.flatMap((head) => {
       switch (head) {
         case FLOAT16_HEAD:
           return decodeFloat16Body(stream)
@@ -509,7 +512,7 @@ export const decodeFloat = (bytes: Bytes.BytesLike): DecodeResult<number> => {
         case FLOAT64_HEAD:
           return decodeFloat64Body(stream)
         default:
-          return Either.left(new DecodeError(stream, "invalid float header"))
+          return Result.fail(new DecodeError(stream, "invalid float header"))
       }
     })
   )
@@ -523,9 +526,9 @@ export const decodeFloat16 = (bytes: Bytes.BytesLike): DecodeResult<number> => {
   const stream = Bytes.makeStream(bytes)
 
   return stream.shiftOne().pipe(
-    Either.flatMap((head) => {
+    Result.flatMap((head) => {
       if (head != FLOAT16_HEAD) {
-        return Either.left(new DecodeError(stream, "invalid Float16 header"))
+        return Result.fail(new DecodeError(stream, "invalid Float16 header"))
       }
 
       return decodeFloat16Body(stream)
@@ -541,9 +544,9 @@ export const decodeFloat32 = (bytes: Bytes.BytesLike): DecodeResult<number> => {
   const stream = Bytes.makeStream(bytes)
 
   return stream.shiftOne().pipe(
-    Either.flatMap((head) => {
+    Result.flatMap((head) => {
       if (head != FLOAT32_HEAD) {
-        return Either.left(new DecodeError(stream, "invalid Float32 header"))
+        return Result.fail(new DecodeError(stream, "invalid Float32 header"))
       }
 
       return decodeFloat32Body(stream)
@@ -559,9 +562,9 @@ export const decodeFloat64 = (bytes: Bytes.BytesLike): DecodeResult<number> => {
   const stream = Bytes.makeStream(bytes)
 
   return stream.shiftOne().pipe(
-    Either.flatMap((head) => {
+    Result.flatMap((head) => {
       if (head != FLOAT64_HEAD) {
-        return Either.left(new DecodeError(stream, "invalid Float64 header"))
+        return Result.fail(new DecodeError(stream, "invalid Float64 header"))
       }
 
       return decodeFloat64Body(stream)
@@ -600,14 +603,14 @@ export function encodeFloat64(f: number): number[] {
 export const isFloat = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
   return (
-    head.right == FLOAT16_HEAD ||
-    head.right == FLOAT32_HEAD ||
-    head.right == FLOAT64_HEAD
+    head.success == FLOAT16_HEAD ||
+    head.success == FLOAT32_HEAD ||
+    head.success == FLOAT64_HEAD
   )
 }
 
@@ -618,11 +621,11 @@ export const isFloat = (bytes: Bytes.BytesLike): boolean => {
 export const isFloat16 = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == FLOAT16_HEAD
+  return head.success == FLOAT16_HEAD
 }
 
 /**
@@ -632,11 +635,11 @@ export const isFloat16 = (bytes: Bytes.BytesLike): boolean => {
 export const isFloat32 = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == FLOAT32_HEAD
+  return head.success == FLOAT32_HEAD
 }
 
 /**
@@ -646,11 +649,11 @@ export const isFloat32 = (bytes: Bytes.BytesLike): boolean => {
 export const isFloat64 = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == FLOAT64_HEAD
+  return head.success == FLOAT64_HEAD
 }
 
 /**
@@ -675,30 +678,30 @@ export const decodeDefHead = (
   const stream = Bytes.makeStream(bytes)
 
   if (stream.isAtEnd()) {
-    return Either.left(new DecodeError(stream, "Empty CBOR head"))
+    return Result.fail(new DecodeError(stream, "Empty CBOR head"))
   }
 
   const first = stream.shiftOne()
 
-  if (Either.isLeft(first)) {
-    return Either.left(first.left)
+  if (Result.isFailure(first)) {
+    return Result.fail(first.failure)
   }
 
-  const [m, n0] = decodeFirstHeadByte(first.right)
+  const [m, n0] = decodeFirstHeadByte(first.success)
 
   if (n0 <= 23) {
-    return Either.right([m, BigInt(n0)])
+    return Result.succeed([m, BigInt(n0)])
   } else if (n0 == 24) {
     const l = decodeIntInternal(stream, 1)
 
-    if (Either.isLeft(l)) {
-      return Either.left(l.left)
+    if (Result.isFailure(l)) {
+      return Result.fail(l.failure)
     }
 
-    return Either.right([m, l.right])
+    return Result.succeed([m, l.success])
   } else if (n0 == 25) {
     if (m == 7) {
-      return Either.left(
+      return Result.fail(
         new DecodeError(
           stream,
           "Unexpected float16 (hint: decode float16 by calling decodeFloat16 directly)"
@@ -708,14 +711,14 @@ export const decodeDefHead = (
 
     const n = decodeIntInternal(stream, 2)
 
-    if (Either.isLeft(n)) {
-      return Either.left(n.left)
+    if (Result.isFailure(n)) {
+      return Result.fail(n.failure)
     }
 
-    return Either.right([m, n.right])
+    return Result.succeed([m, n.success])
   } else if (n0 == 26) {
     if (m == 7) {
-      return Either.left(
+      return Result.fail(
         new DecodeError(
           stream,
           "Unexpected float32 (hint: decode float32 by calling decodeFloat32 directly)"
@@ -725,14 +728,14 @@ export const decodeDefHead = (
 
     const n = decodeIntInternal(stream, 4)
 
-    if (Either.isLeft(n)) {
-      return Either.left(n.left)
+    if (Result.isFailure(n)) {
+      return Result.fail(n.failure)
     }
 
-    return Either.right([m, n.right])
+    return Result.succeed([m, n.success])
   } else if (n0 == 27) {
     if (m == 7) {
-      return Either.left(
+      return Result.fail(
         new DecodeError(
           stream,
           "Unexpected float64 (hint: decode float64 by calling decodeFloat64 directly)"
@@ -741,21 +744,21 @@ export const decodeDefHead = (
     }
 
     const n = decodeIntInternal(stream, 8)
-    if (Either.isLeft(n)) {
-      return Either.left(n.left)
+    if (Result.isFailure(n)) {
+      return Result.fail(n.failure)
     }
 
-    return Either.right([m, n.right])
+    return Result.succeed([m, n.success])
   } else if ((m == 2 || m == 3 || m == 4 || m == 5 || m == 7) && n0 == 31) {
     // head value 31 is used an indefinite length marker for 2,3,4,5,7 (never for 0,1,6)
-    return Either.left(
+    return Result.fail(
       new DecodeError(
         stream,
         `Unexpected header m=${m} n0=${n0} (expected def instead of indef)`
       )
     )
   } else {
-    return Either.left(new DecodeError(stream, "Bad CBOR header"))
+    return Result.fail(new DecodeError(stream, "Bad CBOR header"))
   }
 }
 
@@ -814,7 +817,7 @@ export function encodeIndefHead(m: number): number[] {
 export const peekMajorType = (bytes: Bytes.BytesLike): PeekResult<number> =>
   Bytes.makeStream(bytes)
     .peekOne()
-    .pipe(Either.map((head) => Math.trunc(head / 32)))
+    .pipe(Result.map((head) => Math.trunc(head / 32)))
 
 /**
  * @param bytes
@@ -823,7 +826,7 @@ export const peekMajorType = (bytes: Bytes.BytesLike): PeekResult<number> =>
 export const peekMajorAndSimpleMinorType = (
   bytes: Bytes.BytesLike
 ): PeekResult<[number, number]> =>
-  Bytes.makeStream(bytes).peekOne().pipe(Either.map(decodeFirstHeadByte))
+  Bytes.makeStream(bytes).peekOne().pipe(Result.map(decodeFirstHeadByte))
 
 /**
  * Decodes a CBOR encoded bigint integer.
@@ -834,21 +837,21 @@ export const decodeInt = (bytes: Bytes.BytesLike): DecodeResult<bigint> => {
   const stream = Bytes.makeStream(bytes)
 
   return decodeDefHead(stream).pipe(
-    Either.flatMap(([m, n]) => {
+    Result.flatMap(([m, n]) => {
       if (m == 0) {
-        return Either.right(n)
+        return Result.succeed(n)
       } else if (m == 1) {
-        return Either.right(-n - 1n)
+        return Result.succeed(-n - 1n)
       } else if (m == 6) {
         if (n == 2n) {
           return decodeIntInternal(stream)
         } else if (n == 3n) {
-          return decodeIntInternal(stream).pipe(Either.map((x) => -x - 1n))
+          return decodeIntInternal(stream).pipe(Result.map((x) => -x - 1n))
         } else {
-          return Either.left(new DecodeError(stream, `Unexpected tag m:${m}`))
+          return Result.fail(new DecodeError(stream, `Unexpected tag m:${m}`))
         }
       } else {
-        return Either.left(new DecodeError(stream, `Unexpected tag m:${m}`))
+        return Result.fail(new DecodeError(stream, `Unexpected tag m:${m}`))
       }
     })
   )
@@ -856,7 +859,7 @@ export const decodeInt = (bytes: Bytes.BytesLike): DecodeResult<bigint> => {
 
 export const decodeIntAsNumber = (
   bytes: Bytes.BytesLike
-): DecodeResult<number> => decodeInt(bytes).pipe(Either.map(Number))
+): DecodeResult<number> => decodeInt(bytes).pipe(Result.map(Number))
 
 const decodeIntInternal = (
   stream: Bytes.Stream,
@@ -865,9 +868,9 @@ const decodeIntInternal = (
   return (
     nBytes === undefined ? decodeBytes(stream) : stream.shiftMany(nBytes)
   ).pipe(
-    Either.flatMap(BigEndian.decode),
-    Either.mapLeft((e) =>
-      e._tag == "DecodeException"
+    Result.flatMap(BigEndian.decode),
+    Result.mapError((e) =>
+      e._tag == "EncodingError"
         ? new DecodeError(
             stream,
             `failed to decode BigEndian int (${e.message})`
@@ -903,11 +906,11 @@ export function encodeInt(n: number | bigint): number[] {
 export const isInt = (bytes: Bytes.BytesLike): boolean => {
   const mn0 = peekMajorAndSimpleMinorType(bytes)
 
-  if (Either.isLeft(mn0)) {
+  if (Result.isFailure(mn0)) {
     return false
   }
 
-  const [m, n0] = mn0.right
+  const [m, n0] = mn0.success
 
   if (m == 0 || m == 1) {
     return true
@@ -922,7 +925,7 @@ const decodeIndefList = <T>(
   stream: Bytes.Stream,
   itemDecoder: IndexedDecoder<T>
 ): DecodeResult<T[]> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const res: T[] = []
 
     yield* stream.shiftOne()
@@ -935,7 +938,7 @@ const decodeIndefList = <T>(
 
     const last = yield* stream.shiftOne()
     if (last != 255) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new DecodeError(stream, "Invalid def list head byte")
       )
     }
@@ -947,13 +950,13 @@ const decodeDefList = <T>(
   stream: Bytes.Stream,
   itemDecoder: IndexedDecoder<T>
 ): DecodeResult<T[]> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const res: T[] = []
 
     const [m, n] = yield* decodeDefHead(stream)
 
     if (m != 4) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new DecodeError(stream, "invalid def list head byte")
       )
     }
@@ -987,7 +990,7 @@ export const decodeList =
   }
 
 const decodeIndefListLazy = (stream: Bytes.Stream) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     let i = 0
     let done = false
 
@@ -999,9 +1002,9 @@ const decodeIndefListLazy = (stream: Bytes.Stream) =>
     }
 
     const decodeItem = <T>(itemDecoder: IndexedDecoder<T>) =>
-      Either.gen(function* () {
+      Result.gen(function* () {
         if (done) {
-          return yield* Either.left(new DecodeError(stream, "end-of-list"))
+          return yield* Result.fail(new DecodeError(stream, "end-of-list"))
         }
 
         const res = yield* itemDecoder(stream, i)
@@ -1020,14 +1023,14 @@ const decodeIndefListLazy = (stream: Bytes.Stream) =>
   })
 
 const decodeDefListLazy = (stream: Bytes.Stream) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     let i = 0
     let done = false
 
     const [m, n] = yield* decodeDefHead(stream)
 
     if (m != 4) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new DecodeError(stream, "Unexpected header major type")
       )
     }
@@ -1037,9 +1040,9 @@ const decodeDefListLazy = (stream: Bytes.Stream) =>
     }
 
     const decodeItem = <T>(itemDecoder: IndexedDecoder<T>): DecodeResult<T> =>
-      Either.gen(function* () {
+      Result.gen(function* () {
         if (done) {
-          return yield* Either.left(new DecodeError(stream, "end-of-list"))
+          return yield* Result.fail(new DecodeError(stream, "end-of-list"))
         }
 
         const res = yield* itemDecoder(stream, i)
@@ -1073,7 +1076,7 @@ export const decodeListLazy = (
 }
 
 const decodeIndefListLazyOption = (stream: Bytes.Stream) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     let i = 0
     let done = false
 
@@ -1087,7 +1090,7 @@ const decodeIndefListLazyOption = (stream: Bytes.Stream) =>
     const decodeItem = <T>(
       itemDecoder: IndexedDecoder<T>
     ): DecodeResult<T | undefined> =>
-      Either.gen(function* () {
+      Result.gen(function* () {
         if (done) {
           return undefined
         }
@@ -1108,14 +1111,14 @@ const decodeIndefListLazyOption = (stream: Bytes.Stream) =>
   })
 
 const decodeDefListLazyOption = (stream: Bytes.Stream) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     let i = 0
     let done = false
 
     const [m, n] = yield* decodeDefHead(stream)
 
     if (m != 4) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new DecodeError(stream, "Unexpected major type for list")
       )
     }
@@ -1127,7 +1130,7 @@ const decodeDefListLazyOption = (stream: Bytes.Stream) =>
     const decodeItem = <T>(
       itemDecoder: IndexedDecoder<T>
     ): DecodeResult<T | undefined> =>
-      Either.gen(function* () {
+      Result.gen(function* () {
         if (done) {
           return undefined
         }
@@ -1237,11 +1240,11 @@ export function encodeDefList(items: readonly number[][]): number[] {
 export const isList = (bytes: Bytes.BytesLike): boolean => {
   const m = peekMajorType(bytes)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
-  return m.right == 4
+  return m.success == 4
 }
 
 /**
@@ -1253,17 +1256,17 @@ export const isDefList = (bytes: Bytes.BytesLike): boolean => {
 
   const m = peekMajorType(stream)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
   const n = stream.peekOne()
 
-  if (Either.isLeft(n)) {
+  if (Result.isFailure(n)) {
     return false
   }
 
-  return m.right == 4 && n.right != 4 * 32 + 31
+  return m.success == 4 && n.success != 4 * 32 + 31
 }
 
 /**
@@ -1273,11 +1276,11 @@ export const isDefList = (bytes: Bytes.BytesLike): boolean => {
 export const isIndefList = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == 4 * 32 + 31
+  return head.success == 4 * 32 + 31
 }
 
 /**
@@ -1293,7 +1296,7 @@ export const isIndefList = (bytes: Bytes.BytesLike): boolean => {
 export const decodeMap =
   <TKey, TValue>(keyDecoder: Decoder<TKey>, valueDecoder: Decoder<TValue>) =>
   (bytes: Bytes.BytesLike): DecodeResult<[TKey, TValue][]> =>
-    Either.gen(function* () {
+    Result.gen(function* () {
       const stream = Bytes.makeStream(bytes)
 
       if (isIndefMap(stream)) {
@@ -1308,7 +1311,7 @@ export const decodeMap =
         const [m, n] = yield* decodeDefHead(stream)
 
         if (m != 5) {
-          return yield* Either.left(new DecodeError(stream, "invalid def map"))
+          return yield* Result.fail(new DecodeError(stream, "invalid def map"))
         }
 
         return yield* decodeDefMap<TKey, TValue>(
@@ -1334,7 +1337,7 @@ const decodeDefMap = <TKey, TValue>(
   keyDecoder: Decoder<TKey>,
   valueDecoder: Decoder<TValue>
 ): DecodeResult<[TKey, TValue][]> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const res: [TKey, TValue][] = []
 
     for (let i = 0; i < n; i++) {
@@ -1358,7 +1361,7 @@ const decodeIndefMap = <TKey, TValue>(
   keyDecoder: Decoder<TKey>,
   valueDecoder: Decoder<TValue>
 ): DecodeResult<[TKey, TValue][]> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const res: [TKey, TValue][] = []
 
     while ((yield* stream.peekOne()) != 255) {
@@ -1424,11 +1427,11 @@ function encodeMapInternal(pairs: [number[], number[]][]): number[] {
 export const isMap = (bytes: Bytes.BytesLike): boolean => {
   const m = peekMajorType(bytes)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
-  return m.right == 5
+  return m.success == 5
 }
 
 /**
@@ -1438,11 +1441,11 @@ export const isMap = (bytes: Bytes.BytesLike): boolean => {
 const isIndefMap = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == 5 * 32 + 31
+  return head.success == 5 * 32 + 31
 }
 
 const NULL_BYTE = 246 // m = 7, n = 22
@@ -1457,12 +1460,12 @@ export const decodeNull = (bytes: Bytes.BytesLike): DecodeResult<null> => {
   const stream = Bytes.makeStream(bytes)
 
   return stream.shiftOne().pipe(
-    Either.flatMap((b) => {
+    Result.flatMap((b) => {
       if (b != NULL_BYTE) {
-        return Either.left(new DecodeError(stream, "not null"))
+        return Result.fail(new DecodeError(stream, "not null"))
       }
 
-      return Either.right(null)
+      return Result.succeed(null)
     })
   )
 }
@@ -1483,11 +1486,11 @@ export function encodeNull(_null: null = null): number[] {
 export const isNull = (bytes: Bytes.BytesLike): boolean => {
   const head = Bytes.makeStream(bytes).peekOne()
 
-  if (Either.isLeft(head)) {
+  if (Result.isFailure(head)) {
     return false
   }
 
-  return head.right == NULL_BYTE
+  return head.success == NULL_BYTE
 }
 
 /**
@@ -1501,7 +1504,7 @@ export const decodeNullOption =
     const stream = Bytes.makeStream(bytes)
 
     if (isNull(stream)) {
-      return decodeNull(stream).pipe(Either.map(() => undefined))
+      return decodeNull(stream).pipe(Result.map(() => undefined))
     } else {
       return decodeSome(stream)
     }
@@ -1525,7 +1528,7 @@ export const decodeListOption =
   <T>(decodeSome: Decoder<T>) =>
   (bytes: Bytes.BytesLike): DecodeResult<T | undefined> =>
     decodeListLazyOption(bytes).pipe(
-      Either.flatMap((decodeItem) => decodeItem(decodeSome))
+      Result.flatMap((decodeItem) => decodeItem(decodeSome))
     )
 
 /**
@@ -1555,15 +1558,15 @@ export const decodeObjectIKey =
     const res: Record<number, any> = {}
 
     return decodeMap(
-      () => Either.right(null),
+      () => Result.succeed(null),
       (pairStream) =>
-        Either.gen(function* () {
+        Result.gen(function* () {
           const key = Number(yield* decodeInt(pairStream))
 
           const decoder: Decoder<any> | undefined = fieldDecoders[key]
 
           if (decoder === undefined) {
-            return yield* Either.left(
+            return yield* Result.fail(
               new DecodeError(pairStream, `unhandled object field ${key}`)
             )
           }
@@ -1572,7 +1575,7 @@ export const decodeObjectIKey =
           res[key] = yield* decoder(pairStream)
         })
     )(stream).pipe(
-      Either.map(() => {
+      Result.map(() => {
         return res as {
           [D in keyof Decoders]+?: Decoders[D] extends Decoder<infer T>
             ? T
@@ -1601,15 +1604,15 @@ export const decodeObjectSKey =
     const res: Record<string, any> = {}
 
     return decodeMap(
-      () => Either.right(null),
+      () => Result.succeed(null),
       (pairStream) =>
-        Either.gen(function* () {
+        Result.gen(function* () {
           const key = yield* decodeString(pairStream)
 
           const decoder: Decoder<any> | undefined = fieldDecoders[key]
 
           if (decoder === undefined) {
-            return yield* Either.left(
+            return yield* Result.fail(
               new DecodeError(pairStream, `unhandled object field ${key}`)
             )
           }
@@ -1618,7 +1621,7 @@ export const decodeObjectSKey =
           res[key] = yield* decoder(pairStream)
         })
     )(stream).pipe(
-      Either.map(() => {
+      Result.map(() => {
         return res as {
           [D in keyof Decoders]+?: Decoders[D] extends Decoder<infer T>
             ? T
@@ -1694,15 +1697,15 @@ export const decodeSet =
     if (isTag(stream)) {
       const tag = decodeTag(stream)
 
-      if (Either.isLeft(tag)) {
-        return Either.left(tag.left)
+      if (Result.isFailure(tag)) {
+        return Result.fail(tag.failure)
       }
 
-      if (tag.right != SET_TAG) {
-        return Either.left(
+      if (tag.success != SET_TAG) {
+        return Result.fail(
           new DecodeError(
             stream,
-            `expected tag ${SET_TAG} for set, got tag ${tag.right}`
+            `expected tag ${SET_TAG} for set, got tag ${tag.success}`
           )
         )
       }
@@ -1727,16 +1730,16 @@ export function encodeSet(items: number[][]): number[] {
 export const isSet = (bytes: Bytes.BytesLike): boolean => {
   const t = peekTag(bytes)
 
-  if (Either.isLeft(t)) {
+  if (Result.isFailure(t)) {
     return false
   }
 
-  return t.right == SET_TAG
+  return t.success == SET_TAG
 }
 
 const decodeSplitString = (stream: Bytes.Stream): DecodeResult<string> =>
   decodeList((itemBytes) => decodeStringInternal(itemBytes))(stream).pipe(
-    Either.map((parts) => parts.join(""))
+    Result.map((parts) => parts.join(""))
   )
 
 /**
@@ -1761,16 +1764,16 @@ const decodeStringInternal = (bytes: Bytes.BytesLike): DecodeResult<string> => {
   const stream = Bytes.makeStream(bytes)
 
   return decodeDefHead(stream).pipe(
-    Either.flatMap(([m, n]): DecodeResult<number[]> => {
+    Result.flatMap(([m, n]): DecodeResult<number[]> => {
       if (m != 3) {
-        return Either.left(new DecodeError(stream, "unexpected"))
+        return Result.fail(new DecodeError(stream, "unexpected"))
       }
 
       return stream.shiftMany(Number(n))
     }),
-    Either.flatMap(Utf8.decode),
-    Either.mapLeft((e) => {
-      if (e._tag == "DecodeException") {
+    Result.flatMap(Utf8.decode),
+    Result.mapError((e) => {
+      if (e._tag == "EncodingError") {
         return new DecodeError(stream, `invalid utf8 (${e.message})`)
       }
 
@@ -1824,11 +1827,11 @@ export function encodeString(str: string, split: boolean = false): number[] {
 export const isString = (bytes: Bytes.BytesLike): boolean => {
   const m = peekMajorType(bytes)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
-  return m.right == 3
+  return m.success == 3
 }
 
 /**
@@ -1839,14 +1842,14 @@ export const decodeTag = (bytes: Bytes.BytesLike): DecodeResult<bigint> => {
   const stream = Bytes.makeStream(bytes)
 
   return decodeDefHead(stream).pipe(
-    Either.flatMap(([m, n]): DecodeResult<bigint> => {
+    Result.flatMap(([m, n]): DecodeResult<bigint> => {
       if (m != 6) {
-        return Either.left(
+        return Result.fail(
           new DecodeError(stream, "unexpected major type for tag")
         )
       }
 
-      return Either.right(n)
+      return Result.succeed(n)
     })
   )
 }
@@ -1873,11 +1876,11 @@ export function encodeTag(tag: number | bigint): number[] {
 export const isTag = (bytes: Bytes.BytesLike): boolean => {
   const m = peekMajorType(bytes)
 
-  if (Either.isLeft(m)) {
+  if (Result.isFailure(m)) {
     return false
   }
 
-  return m.right == 6
+  return m.success == 6
 }
 
 /**
@@ -1889,15 +1892,15 @@ export const peekTag = (
 ): PeekResult<bigint | undefined> => {
   const t = decodeTag(Bytes.makeStream(bytes).copy())
 
-  if (Either.isLeft(t)) {
-    if (t.left._tag == "Cbor.DecodeError") {
-      return Either.right(undefined)
+  if (Result.isFailure(t)) {
+    if (t.failure._tag == "Cbor.DecodeError") {
+      return Result.succeed(undefined)
     } else {
-      return Either.left(t.left)
+      return Result.fail(t.failure)
     }
   }
 
-  return Either.right(t.right)
+  return Result.succeed(t.success)
 }
 
 /**
@@ -1907,7 +1910,7 @@ export const peekTag = (
 export const decodeTagged = (
   bytes: Bytes.BytesLike
 ): DecodeResult<[number, <T>(itemDecoder: Decoder<T>) => DecodeResult<T>]> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
 
     if (isList(stream)) {
@@ -1953,7 +1956,7 @@ export const decodeTuple =
       }
     ]
   > =>
-    Either.gen(function* () {
+    Result.gen(function* () {
       const stream = Bytes.makeStream(bytes)
 
       /**
@@ -1961,14 +1964,14 @@ export const decodeTuple =
        * Cast the result to `any` to avoid type errors
        */
       const res: any[] = yield* decodeList((itemStream, i) =>
-        Either.gen(function* () {
+        Result.gen(function* () {
           let decoder: Decoder<any> | undefined = itemDecoders[i]
 
           if (decoder === undefined) {
             decoder = optionalDecoders[i - itemDecoders.length]
 
             if (decoder === undefined) {
-              return yield* Either.left(
+              return yield* Result.fail(
                 new DecodeError(
                   itemStream,
                   `expected at most ${
@@ -1985,7 +1988,7 @@ export const decodeTuple =
       )(stream)
 
       if (res.length < itemDecoders.length) {
-        return yield* Either.left(
+        return yield* Result.fail(
           new DecodeError(
             stream,
             `expected at least ${itemDecoders.length} items, only got ${res.length}`

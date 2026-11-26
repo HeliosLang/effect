@@ -1,4 +1,4 @@
-import { Either, ParseResult, Schema } from "effect"
+import { Result, Schema, SchemaIssue } from "effect"
 import * as Bech32 from "../Codecs/Bech32.js"
 import * as BigEndian from "../Codecs/BigEndian.js"
 import * as Bytes from "../Codecs/Bytes.js"
@@ -16,11 +16,11 @@ export function isValidSigningKey(sk: string): boolean {
   if (sk.startsWith("addr_sk")) {
     const decodeResult = Bech32.decode(sk)
 
-    if (decodeResult._tag == "Left") {
+    if (decodeResult._tag == "Failure") {
       return false
     }
 
-    const { prefix, bytes } = decodeResult.right
+    const { prefix, bytes } = decodeResult.success
 
     if (bytes.length != 96) {
       return false
@@ -37,30 +37,32 @@ export function isValidSigningKey(sk: string): boolean {
 }
 
 export const SigningKey = Schema.String.pipe(
-  Schema.filter((pk: string) => {
-    return isValidSigningKey(pk) || "Invalid Bip32 Private Signing Key"
-  }),
+  Schema.check(
+    Schema.makeFilter((pk: string) => {
+      return isValidSigningKey(pk) || "Invalid Bip32 Private Signing Key"
+    })
+  ),
   Schema.brand("Crypto.Bip32.SigningKey")
 )
 
-export type SigningKey = Schema.Schema.Type<typeof SigningKey>
+export type SigningKey = typeof SigningKey.Type
 
 function makeSigningKeyUnsafe(bytes: Bytes.BytesLike): string {
   return Bech32.encode("addr_sk", Bytes.toUint8Array(bytes))
 }
 
 export const makeSigningKey = (bytes: Bytes.BytesLike) => {
-  return Schema.decode(SigningKey)(makeSigningKeyUnsafe(bytes))
+  return Schema.decodeEffect(SigningKey)(makeSigningKeyUnsafe(bytes))
 }
 export function isValidVerificationKey(pk: string): boolean {
   if (pk.startsWith("addr_vk")) {
     const decodeResult = Bech32.decode(pk)
 
-    if (decodeResult._tag == "Left") {
+    if (decodeResult._tag == "Failure") {
       return false
     }
 
-    const { prefix, bytes } = decodeResult.right
+    const { prefix, bytes } = decodeResult.success
 
     if (bytes.length != 32) {
       return false
@@ -77,28 +79,30 @@ export function isValidVerificationKey(pk: string): boolean {
 }
 
 export const VerificationKey = Schema.String.pipe(
-  Schema.filter((pk: string) => {
-    return isValidSigningKey(pk) || "Invalid Bip32 Public Verification Key"
-  }),
+  Schema.check(
+    Schema.makeFilter((pk: string) => {
+      return isValidSigningKey(pk) || "Invalid Bip32 Public Verification Key"
+    })
+  ),
   Schema.brand("Crypto.Bip32.VerificationKey")
 )
 
-export type VerificationKey = Schema.Schema.Type<typeof VerificationKey>
+export type VerificationKey = typeof VerificationKey.Type
 
 export const makeVerificationKeyUnsafe = (bytes: Bytes.BytesLike): string =>
   Bech32.encode("addr_vk", Bytes.toUint8Array(bytes))
 export const makeVerificationKey = (
   bytes: Bytes.BytesLike
-): Either.Either<VerificationKey, ParseResult.Unexpected> => {
+): Result.Result<VerificationKey, SchemaIssue.InvalidValue> => {
   const vk = makeVerificationKeyUnsafe(bytes)
 
   if (!isValidVerificationKey(vk)) {
-    return Either.left(
-      new ParseResult.Unexpected(vk, "Invalid Verification Key")
+    return Result.fail(
+      new SchemaIssue.InvalidValue({ message: "Invalid Verification Key" }, vk)
     )
   }
 
-  return Either.right(vk as VerificationKey)
+  return Result.succeed(vk as VerificationKey)
 }
 
 /**
@@ -137,14 +141,14 @@ export function skFromEntropy(
 }
 
 export const skBytes = (sk: SigningKey): Uint8Array =>
-  Bytes.toUint8Array(Either.getOrThrow(Bech32.decode(sk)).bytes)
+  Bytes.toUint8Array(Result.getOrThrow(Bech32.decode(sk)).bytes)
 export const vkBytes = (vk: VerificationKey): Uint8Array =>
-  Bytes.toUint8Array(Either.getOrThrow(Bech32.decode(vk)).bytes)
+  Bytes.toUint8Array(Result.getOrThrow(Bech32.decode(vk)).bytes)
 
 export const deriveVerificationKey = (sk: SigningKey): VerificationKey =>
   Bech32.encode(
     "addr_vk",
-    Either.getOrThrow(Ed25519.derivePublicKey(k(sk), false))
+    Result.getOrThrow(Ed25519.derivePublicKey(k(sk), false))
   ) as VerificationKey
 
 const k = (sk: SigningKey): Uint8Array => skBytes(sk).slice(0, 64)
@@ -213,7 +217,7 @@ export const sign =
   (message: Bytes.BytesLike): Signature => {
     return {
       pubKey: deriveVerificationKey(sk),
-      bytes: Either.getOrThrow(
+      bytes: Result.getOrThrow(
         Ed25519.sign(Bytes.toUint8Array(message), k(sk), false)
       )
     }

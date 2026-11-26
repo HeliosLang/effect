@@ -1,6 +1,7 @@
-import { Effect, Either, Option, Schema } from "effect"
+import { Effect, Option, Result, Schema, SchemaGetter } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Params from "../Network/Params.js"
 import * as Uplc from "../Uplc/index.js"
 import * as Address from "./Address.js"
@@ -13,9 +14,7 @@ export const TxOutputEncodingConfig = Schema.Struct({
   strictBabbage: Schema.optional(Schema.Boolean)
 })
 
-export type TxOutputEncodingConfig = Schema.Schema.Type<
-  typeof TxOutputEncodingConfig
->
+export type TxOutputEncodingConfig = typeof TxOutputEncodingConfig.Type
 
 export const DEFAULT_TX_OUTPUT_ENCODING_CONFIG: TxOutputEncodingConfig = {
   strictBabbage: true
@@ -26,7 +25,7 @@ export const TxOutput = Schema.Struct({
   assets: Assets.Assets,
   datum: Schema.optional(TxOutputDatum.TxOutputDatum),
   refScript: Schema.optional(
-    Schema.Union(Uplc.Script.ScriptV2, Uplc.Script.ScriptV3)
+    Schema.Union([Uplc.Script.ScriptV2, Uplc.Script.ScriptV3])
   ),
   encodingConfig: Schema.optional(
     Schema.Struct({
@@ -35,32 +34,35 @@ export const TxOutput = Schema.Struct({
   )
 })
 
-export type TxOutput = Schema.Schema.Type<typeof TxOutput>
+export type TxOutput = typeof TxOutput.Type
 
-export const FromUplcData = Schema.transform(
+export const FromUplcData = schemaTransform(
   Uplc.Data.EnumVariant(0, {
     address: Address.FromUplcData,
     assets: Assets.FromUplcData(true),
     datum: TxOutputDatum.FromUplcData,
     refScript: Uplc.Data.Option(ValidatorHash.FromUplcData)
   }),
-  Schema.typeSchema(TxOutput),
+  Schema.toType(TxOutput),
   {
-    strict: true,
-    decode: ({ address, assets, datum }): TxOutput => ({
-      address,
-      assets,
-      datum,
-      refScript: undefined
-    }),
-    encode: ({ address, assets, datum, refScript }: TxOutput) => ({
-      address,
-      assets,
-      datum,
-      refScript: refScript
-        ? Option.some(Uplc.Script.hash(refScript))
-        : Option.none()
-    })
+    decode: SchemaGetter.transform(
+      ({ address, assets, datum }): TxOutput => ({
+        address,
+        assets,
+        datum,
+        refScript: undefined
+      })
+    ),
+    encode: SchemaGetter.transform(
+      ({ address, assets, datum, refScript }: TxOutput) => ({
+        address,
+        assets,
+        datum,
+        refScript: refScript
+          ? Option.some(Uplc.Script.hash(refScript))
+          : Option.none()
+      })
+    )
   }
 )
 
@@ -92,7 +94,7 @@ export const sortAssets = (output: TxOutput): TxOutput => ({
 })
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
     if (Cbor.isObject(bytes)) {
       const {
@@ -105,9 +107,9 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
         1: Assets.decode,
         2: TxOutputDatum.decode,
         3: (stream): Cbor.DecodeResult<number[]> =>
-          Either.gen(function* () {
+          Result.gen(function* () {
             if ((yield* Cbor.decodeTag(stream)) != 24n) {
-              return yield* Either.left(
+              return yield* Result.fail(
                 new Cbor.DecodeError(stream, "unexpected reference script tag")
               )
             }
@@ -117,13 +119,13 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
       })(stream)
 
       if (!address) {
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(stream, "address field missing")
         )
       }
 
       if (!assets) {
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(stream, "assets field missing")
         )
       }
@@ -137,11 +139,11 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
 
         switch (scriptType) {
           case 0:
-            return yield* Either.left(
+            return yield* Result.fail(
               new Cbor.DecodeError(stream, "unexpected Native ref script")
             )
           case 1:
-            return yield* Either.left(
+            return yield* Result.fail(
               new Cbor.DecodeError(
                 stream,
                 "unexpected Uplc ScriptV1 ref script"
@@ -150,7 +152,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
           case 2:
             // apparently tag 2 can also be used for V3 scripts
             refScript = yield* decodeScript((stream) =>
-              Either.gen(function* () {
+              Result.gen(function* () {
                 const { uplcVersion, root } =
                   yield* Uplc.Script.decodeRoot(stream)
 
@@ -166,7 +168,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
             refScript = yield* decodeScript(Uplc.Script.decode(3))
             break
           default:
-            return yield* Either.left(
+            return yield* Result.fail(
               new Cbor.DecodeError(
                 stream,
                 `unexpected script type ${scriptType}`
@@ -197,7 +199,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<TxOutput> =>
         }
       })
     } else {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(stream, "unexpected TxOutput encoding")
       )
     }

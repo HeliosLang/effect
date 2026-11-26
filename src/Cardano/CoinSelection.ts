@@ -1,4 +1,4 @@
-import { Data, Either } from "effect"
+import { Data, Result } from "effect"
 import * as Assets from "./Ledger/Assets.js"
 import type { UTxO } from "./Ledger/UTxO.js"
 
@@ -13,7 +13,7 @@ export class InsufficientFunds extends Data.TaggedError(
 export type CoinSelection = (
   utxos: UTxO[],
   assets: Assets.Assets
-) => Either.Either<UTxO[], InsufficientFunds>
+) => Result.Result<UTxO[], InsufficientFunds>
 
 type SelectOptions = {
   allowSelectingUninvolvedAssets?: boolean // defaults to false
@@ -94,7 +94,7 @@ const extremumFirst =
         const utxo = notSelected.shift()
 
         if (utxo === undefined) {
-          return Either.left(new InsufficientFunds())
+          return Result.fail(new InsufficientFunds())
         } else {
           const qty = getQuantity(utxo)
 
@@ -169,5 +169,5 @@ const extremumFirst =
       throw new Error("internal error: select algorithm doesn't conserve utxos")
     }
 
-    return Either.right(selected)
+    return Result.succeed(selected)
   }

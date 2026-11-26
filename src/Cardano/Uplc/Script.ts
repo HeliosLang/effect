@@ -1,4 +1,5 @@
-import { Effect, Either, Encoding, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
+import { Hex } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as Flat from "../../Codecs/Flat.js"
@@ -10,13 +11,13 @@ import * as Cost from "./Cost.js"
 import * as Term from "./Term.js"
 import * as Value from "./Value.js"
 
-export const Version = Schema.Union(
+export const Version = Schema.Union([
   Schema.Literal(1),
   Schema.Literal(2),
   Schema.Literal(3)
-)
+])
 
-export type Version = Schema.Schema.Type<typeof Version>
+export type Version = typeof Version.Type
 
 const ScriptWithoutVersion = Schema.Struct({
   /**
@@ -32,33 +33,33 @@ const ScriptWithoutVersion = Schema.Struct({
  *   - a root term
  *   - an optional verbose root term (unoptimized, containing trace statement for debugging)
  */
-export const Script = Schema.extend(
-  ScriptWithoutVersion,
-  Schema.Struct({
+export const Script = Schema.Struct({
+  ...ScriptWithoutVersion.fields,
+  ...Schema.Struct({
     version: Version
-  })
-)
+  }).fields
+})
 
-export const ScriptV1 = Schema.extend(
-  ScriptWithoutVersion,
-  Schema.Struct({
+export const ScriptV1 = Schema.Struct({
+  ...ScriptWithoutVersion.fields,
+  ...Schema.Struct({
     version: Schema.Literal(1)
-  })
-)
+  }).fields
+})
 
-export const ScriptV2 = Schema.extend(
-  ScriptWithoutVersion,
-  Schema.Struct({
+export const ScriptV2 = Schema.Struct({
+  ...ScriptWithoutVersion.fields,
+  ...Schema.Struct({
     version: Schema.Literal(2)
-  })
-)
+  }).fields
+})
 
-export const ScriptV3 = Schema.extend(
-  ScriptWithoutVersion,
-  Schema.Struct({
+export const ScriptV3 = Schema.Struct({
+  ...ScriptWithoutVersion.fields,
+  ...Schema.Struct({
     version: Schema.Literal(3)
-  })
-)
+  }).fields
+})
 
 export type Script<V extends Version = Version> = {
   version: V
@@ -69,11 +70,11 @@ export type Script<V extends Version = Version> = {
 export const decodeRoot = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<{ uplcVersion: string; root: Uint8Array }> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
 
     if (!Cbor.isBytes(stream)) {
-      return yield* Either.left(new Cbor.DecodeError(stream, "unexpected"))
+      return yield* Result.fail(new Cbor.DecodeError(stream, "unexpected"))
     }
 
     let scriptBytes = yield* Cbor.decodeBytes(stream)
@@ -94,14 +95,14 @@ export const decodeRoot = (
 export const decode =
   <V extends Version>(version: V) =>
   (bytes: Bytes.BytesLike): Cbor.DecodeResult<Script<V>> =>
-    Either.gen(function* () {
+    Result.gen(function* () {
       const { uplcVersion, root } = yield* decodeRoot(bytes)
 
       switch (version) {
         case 1:
         case 2:
           if (uplcVersion != "1.0.0") {
-            return yield* Either.left(
+            return yield* Result.fail(
               new Cbor.DecodeError(
                 Bytes.makeStream(bytes),
                 `unexpected Uplc version '${uplcVersion}'`
@@ -111,7 +112,7 @@ export const decode =
           break
         case 3:
           if (uplcVersion != "1.1.0") {
-            return yield* Either.left(
+            return yield* Result.fail(
               new Cbor.DecodeError(
                 Bytes.makeStream(bytes),
                 `unexpected Uplc version '${uplcVersion}'`
@@ -184,7 +185,7 @@ function entryPointWithArgs(
   args: readonly Value.Value[] | undefined
 ) {
   return Effect.gen(function* () {
-    let root = yield* Term.decodeRoot(script.root)
+    let root = yield* Effect.fromResult(Term.decodeRoot(script.root))
 
     if (args !== undefined) {
       if (args.length == 0) {
@@ -202,7 +203,7 @@ function entryPointWithArgs(
 
 export const apply = (script: Script, args: readonly Value.Value[]) =>
   Effect.gen(function* () {
-    let rootTerm = yield* Term.decodeRoot(script.root)
+    let rootTerm = yield* Effect.fromResult(Term.decodeRoot(script.root))
 
     for (const arg of args) {
       rootTerm = {
@@ -218,7 +219,9 @@ export const apply = (script: Script, args: readonly Value.Value[]) =>
     }
 
     if (script.verbose) {
-      let verboseRootTerm = yield* Term.decodeRoot(script.verbose)
+      let verboseRootTerm = yield* Effect.fromResult(
+        Term.decodeRoot(script.verbose)
+      )
 
       for (const arg of args) {
         verboseRootTerm = {
@@ -242,7 +245,7 @@ export const apply = (script: Script, args: readonly Value.Value[]) =>
 
 export const extractParams = (script: Script) =>
   Effect.gen(function* () {
-    let term = yield* Term.decodeRoot(script.root)
+    let term = yield* Effect.fromResult(Term.decodeRoot(script.root))
 
     const params: Value.Value[] = []
 
@@ -262,7 +265,7 @@ export function hash(script: Script): ValidatorHash {
 
   bytes.unshift(script.version)
 
-  return Encoding.encodeHex(Crypto.Blake2b.hashSync(bytes, 28)) as ValidatorHash
+  return Hex.encode(Crypto.Blake2b.hashSync(bytes, 28)) as ValidatorHash
 }
 
 export const isVersion =

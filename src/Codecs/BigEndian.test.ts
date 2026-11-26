@@ -1,31 +1,31 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import * as BigEndian from "./BigEndian.js"
 import { toHex } from "./Bytes.js"
 
 describe("BigEndian.decode", () => {
   it("returns 255n for [255]", () => {
-    expect(BigEndian.decode([255])).toEqual(Either.right(255n))
+    expect(BigEndian.decode([255])).toEqual(Result.succeed(255n))
   })
 
   it("returns 255n for [0, 0, 0, 255]", () => {
-    expect(BigEndian.decode([0, 0, 0, 255])).toEqual(Either.right(255n))
+    expect(BigEndian.decode([0, 0, 0, 255])).toEqual(Result.succeed(255n))
   })
 
   it("fails for [256] (invalid byte)", () => {
-    expect(BigEndian.decode([256])._tag).toBe("Left")
+    expect(BigEndian.decode([256])._tag).toBe("Failure")
   })
 
   it("fails for [3.14] (invalid byte)", () => {
-    expect(BigEndian.decode([3.14])._tag).toBe("Left")
+    expect(BigEndian.decode([3.14])._tag).toBe("Failure")
   })
 
   it("fails for [-1] (invalid byte)", () => {
-    expect(BigEndian.decode([-1])._tag).toBe("Left")
+    expect(BigEndian.decode([-1])._tag).toBe("Failure")
   })
 
   it("fails for empty bytes", () => {
-    expect(BigEndian.decode([])._tag).toBe("Left")
+    expect(BigEndian.decode([])._tag).toBe("Failure")
   })
 
   describe("BigEndian.decode compared to alt formula", () => {
@@ -50,7 +50,7 @@ describe("BigEndian.decode", () => {
 
     testVector.forEach((t) => {
       it(`ok for #${toHex(t)}`, () => {
-        expect(BigEndian.decode(t)).toEqual(Either.right(alt(t)))
+        expect(BigEndian.decode(t)).toEqual(Result.succeed(alt(t)))
       })
     })
   })

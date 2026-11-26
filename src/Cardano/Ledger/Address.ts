@@ -1,7 +1,8 @@
-import { Effect, Either, Option, ParseResult, Schema } from "effect"
-import * as Cbor from "../../Codecs/Cbor.js"
+import { Effect, Option, Result, Schema, SchemaGetter } from "effect"
 import * as Bech32 from "../../Codecs/Bech32.js"
 import * as Bytes from "../../Codecs/Bytes.js"
+import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import { IsMainnet } from "../Network/IsMainnet.js"
 import { Data } from "../Uplc/index.js"
 import * as Credential from "./Credential.js"
@@ -18,23 +19,24 @@ export function isValid(addr: string): boolean {
 }
 
 export const Address = Schema.String.pipe(
-  Schema.filter((addr: string) => {
-    return isValid(addr) || "Invalid Cardano Address"
-  }),
+  Schema.check(
+    Schema.makeFilter((addr: string) => {
+      return isValid(addr) || "Invalid Cardano Address"
+    })
+  ),
   Schema.brand("Cardano.Ledger.Address")
 )
 
-export type Address = Schema.Schema.Type<typeof Address>
+export type Address = typeof Address.Type
 
-export const FromUplcData = Schema.transformOrFail(
+export const FromUplcData = schemaTransform(
   Data.EnumVariant(0, {
     spendingCredential: Credential.FromUplcData,
     stakingCredential: Data.Option(Credential.FromUplcData)
   }),
-  Schema.typeSchema(Address),
+  Schema.toType(Address),
   {
-    strict: true,
-    decode: (data) =>
+    decode: SchemaGetter.transformEffect((data) =>
       IsMainnet.pipe(
         Effect.map((isMainnet) =>
           make(
@@ -45,19 +47,20 @@ export const FromUplcData = Schema.transformOrFail(
               : undefined
           )
         )
-      ),
-    encode: (address) => {
+      )
+    ),
+    encode: SchemaGetter.transformEffect((address) => {
       const { spendingCredential, stakingCredential } = Effect.runSync(
-        decodeInternal(address)
+        Effect.fromResult(decodeInternal(address))
       )
 
-      return ParseResult.succeed({
+      return Effect.succeed({
         spendingCredential,
         stakingCredential: stakingCredential
           ? Option.some(stakingCredential)
           : Option.none()
       })
-    }
+    })
   }
 )
 
@@ -128,7 +131,7 @@ function makeShelleyBytes(
 }
 
 const decodeInternal = (bytes: Bytes.BytesLike) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     if (typeof bytes == "string" && bytes.startsWith("addr")) {
       bytes = (yield* Bech32.decode(bytes)).bytes
     }
@@ -207,7 +210,7 @@ const decodeInternal = (bytes: Bytes.BytesLike) =>
           )
         }
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(
             Bytes.makeStream(bytes),
             `invalid Shelley Address header ${head}`
@@ -218,13 +221,13 @@ const decodeInternal = (bytes: Bytes.BytesLike) =>
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Address> =>
   decodeInternal(bytes).pipe(
-    Either.map(({ isMainnet, spendingCredential, stakingCredential }) =>
+    Result.map(({ isMainnet, spendingCredential, stakingCredential }) =>
       make(isMainnet, spendingCredential, stakingCredential)
     ),
-    Either.mapLeft((e) => {
-      if (e._tag == "ParseError") {
+    Result.mapError((e) => {
+      if (e._tag == "SchemaError") {
         return new Cbor.DecodeError(Bytes.makeStream(bytes), e.message)
-      } else if (e._tag == "DecodeException") {
+      } else if (e._tag == "EncodingError") {
         return new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `bech32 decoding failed (${e.message})`
@@ -240,7 +243,7 @@ export function encode(address: Address): number[] {
 }
 
 export function bytes(address: Address): number[] {
-  return Either.getOrThrow(Bech32.decode(address)).bytes
+  return Result.getOrThrow(Bech32.decode(address)).bytes
 }
 
 export function isMainnet(address: Address): boolean {
@@ -248,13 +251,13 @@ export function isMainnet(address: Address): boolean {
 }
 
 export function spendingCredential(address: Address): Credential.Credential {
-  return Either.getOrThrow(decodeInternal(address)).spendingCredential
+  return Result.getOrThrow(decodeInternal(address)).spendingCredential
 }
 
 export function stakingCredential(
   address: Address
 ): Credential.Credential | undefined {
-  return Either.getOrThrow(decodeInternal(address)).stakingCredential
+  return Result.getOrThrow(decodeInternal(address)).stakingCredential
 }
 
 export function isValidator(address: Address): boolean {

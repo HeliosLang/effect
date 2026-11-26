@@ -7,7 +7,7 @@ import * as ZigZag from "./ZigZag.js"
 export interface Reader {
   isAtEnd(): boolean
   readBits(n: number): number
-  readBool(): boolean // TODO: return Either because this can fail
+  readBool(): boolean // TODO: return Result because this can fail
   readBuiltinId(): number
   readBytes(): number[]
   readInt(): bigint

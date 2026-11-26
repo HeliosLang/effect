@@ -1,4 +1,5 @@
-import { Encoding, Either } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import { toHex } from "./Bytes.js"
 
 const SPECIAL_EXPONENT = 31
@@ -44,10 +45,10 @@ const POW2 = [
  */
 export function decodeFloat16(
   bytes: number[]
-): Either.Either<number, Encoding.DecodeException> {
+): Result.Result<number, EncodingError.EncodingError> {
   if (bytes.length != 2) {
-    return Either.left(
-      Encoding.DecodeException(
+    return Result.fail(
+      DecodeException(
         toHex(bytes),
         `expected 2 bytes for IEEE 754 encoded Float16 number, got ${bytes.length}`
       )
@@ -60,20 +61,22 @@ export function decodeFloat16(
 
   if (exponent === 0) {
     if (significand == 0) {
-      return Either.right(sign < 0 ? -0 : 0)
+      return Result.succeed(sign < 0 ? -0 : 0)
     } else {
-      return Either.right((sign * POW2[0] * significand) / LARGEST_SIGNIFICAND)
+      return Result.succeed(
+        (sign * POW2[0] * significand) / LARGEST_SIGNIFICAND
+      )
     }
   } else if (exponent === SPECIAL_EXPONENT) {
     if (significand == 0) {
-      return Either.right(
+      return Result.succeed(
         sign < 0 ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY
       )
     } else {
-      return Either.right(Number.NaN)
+      return Result.succeed(Number.NaN)
     }
   } else {
-    return Either.right(
+    return Result.succeed(
       sign * POW2[exponent - 1] * (1.0 + significand / LARGEST_SIGNIFICAND)
     )
   }
@@ -127,10 +130,10 @@ export function encodeFloat16(f: number): number[] {
  */
 export function decodeFloat32(
   bytes: number[]
-): Either.Either<number, Encoding.DecodeException> {
+): Result.Result<number, EncodingError.EncodingError> {
   if (bytes.length != 4) {
-    return Either.left(
-      Encoding.DecodeException(
+    return Result.fail(
+      DecodeException(
         toHex(bytes),
         `expected 4 bytes for IEEE 754 encoded Float32, got ${bytes.length} bytes`
       )
@@ -139,7 +142,7 @@ export function decodeFloat32(
 
   const view = new DataView(Uint8Array.from(bytes).buffer)
 
-  return Either.right(view.getFloat32(0))
+  return Result.succeed(view.getFloat32(0))
 }
 
 /**
@@ -162,10 +165,11 @@ export function encodeFloat32(f: number): number[] {
  */
 export function decodeFloat64(
   bytes: number[]
-): Either.Either<number, Encoding.DecodeException> {
+): Result.Result<number, EncodingError.EncodingError> {
   if (bytes.length != 8) {
-    return Either.left(
-      Encoding.DecodeException(
+    return Result.fail(
+      DecodeException(
+        bytes,
         `expected 8 bytes for IEEE 754 encoded Float64, got ${bytes.length} bytes`
       )
     )
@@ -173,7 +177,7 @@ export function decodeFloat64(
 
   const view = new DataView(Uint8Array.from(bytes).buffer)
 
-  return Either.right(view.getFloat64(0))
+  return Result.succeed(view.getFloat64(0))
 }
 
 /**
@@ -187,4 +191,13 @@ export function encodeFloat64(f: number): number[] {
   view.setFloat64(0, f)
 
   return Array.from(new Uint8Array(view.buffer))
+}
+
+function DecodeException(input: unknown, message: string) {
+  return new EncodingError.EncodingError({
+    kind: "Decode",
+    module: "Float",
+    input,
+    message
+  })
 }

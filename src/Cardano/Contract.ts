@@ -1,4 +1,4 @@
-import { Context, Effect, Either, Schema } from "effect"
+import { Context, Effect, Result, Schema } from "effect"
 import { Bytes, Utf8 } from "../Codecs/index.js"
 import {
   Address,
@@ -13,9 +13,9 @@ import {
   UTxORef,
   ValidatorHash
 } from "./Ledger/index.js"
-import { Data, Script, Value } from "./Uplc/index.js"
 import * as Network from "./Network/index.js"
 import * as TxBuilder from "./TxBuilder.js"
+import { Data, Script, Value } from "./Uplc/index.js"
 
 /**
  * A 'Contract' is a special validator which can be upgraded through named
@@ -57,10 +57,9 @@ export function makeAdminValidator(admin: PubKeyHash.PubKeyHash) {
   )
 }
 
-export class Contract extends Context.Tag("Cardano.Contract")<
-  Contract,
-  Script.Script<3>
->() {}
+export class Contract extends Context.Service<Contract, Script.Script<3>>()(
+  "Cardano.Contract"
+) {}
 
 export const seed = (contract: Script.Script<3>) =>
   Effect.gen(function* () {
@@ -70,7 +69,7 @@ export const seed = (contract: Script.Script<3>) =>
       return yield* Effect.fail(new Error("expected seed data parameter"))
     }
 
-    return yield* Schema.decode(UTxORef.FromUplcDataV3)(seedValue.data)
+    return yield* Schema.decodeEffect(UTxORef.FromUplcDataV3)(seedValue.data)
   })
 
 export const hash = Effect.map(Contract, Script.hash)
@@ -109,7 +108,7 @@ const endpointName = (utxo: UTxO.UTxO): string | undefined => {
 
   const decoded = Utf8.decode(datum.bytes)
 
-  return Either.isRight(decoded) ? decoded.right : undefined
+  return Result.isSuccess(decoded) ? decoded.success : undefined
 }
 
 const endpointUTxOs = () =>

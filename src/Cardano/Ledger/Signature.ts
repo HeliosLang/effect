@@ -1,4 +1,4 @@
-import { Either, Schema } from "effect"
+import { Result, Schema } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import {
   decodeBytes,
@@ -15,7 +15,7 @@ export const Signature = Schema.Struct({
   bytes: Schema.Uint8ArrayFromHex
 })
 
-export type Signature = Schema.Schema.Type<typeof Signature>
+export type Signature = typeof Signature.Type
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type AssertExtends<A, _B extends A> = never
@@ -30,7 +30,7 @@ type _LedgerSignatureExtendsBip32Signature = AssertExtends<
 
 export const decode = (bytes: Bytes.BytesLike): DecodeResult<Signature> =>
   decodeTuple([PubKey.decode, decodeBytes])(bytes).pipe(
-    Either.map(([pubKey, bytes]) => ({
+    Result.map(([pubKey, bytes]) => ({
       pubKey,
       bytes: new Uint8Array(bytes)
     }))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Builtins from "./Builtins.js"
 import * as Cost from "./Cost.js"
 import * as Term from "./Term.js"
@@ -9,7 +9,7 @@ import * as Value from "./Value.js"
 const bytes = (...values: number[]) => Uint8Array.from(values)
 
 function assetValue(entries: readonly Value.AssetValuePolicy[]) {
-  return Either.getOrThrow(Value.makeAssetValue(entries))
+  return Result.getOrThrow(Value.makeAssetValue(entries))
 }
 
 describe("Van Rossem UPLC types", () => {
@@ -42,20 +42,20 @@ describe("Van Rossem UPLC types", () => {
 describe("UPLC Array constants", () => {
   it("roundtrips non-empty and empty arrays through Flat", () => {
     const values: Value.Array[] = [
-      Either.getOrThrow(Value.makeArray(Type.Int, [1n, 2n, 3n])),
-      Either.getOrThrow(Value.makeArray(Type.Unit, []))
+      Result.getOrThrow(Value.makeArray(Type.Int, [1n, 2n, 3n])),
+      Result.getOrThrow(Value.makeArray(Type.Unit, []))
     ]
 
     for (const value of values) {
       const term: Term.Const = { _tag: "Const", value }
       expect(Term.decodeRoot(Term.encodeRoot("1.1.0", term))).toEqual(
-        Either.right(term)
+        Result.succeed(term)
       )
     }
   })
 
   it("rejects heterogeneous items", () => {
-    expect(Either.isLeft(Value.makeArray(Type.Int, [1n, true]))).toBeTrue()
+    expect(Result.isFailure(Value.makeArray(Type.Int, [1n, true]))).toBeTrue()
   })
 })
 
@@ -80,7 +80,7 @@ describe("UPLC Value constants", () => {
     const term: Term.Const = { _tag: "Const", value }
 
     expect(Term.decodeRoot(Term.encodeRoot("1.1.0", term))).toEqual(
-      Either.right(term)
+      Result.succeed(term)
     )
     expect(Value.toType(value)).toBe(Type.Value)
     expect(value.totalSize).toBe(4)
@@ -91,11 +91,21 @@ describe("UPLC Value constants", () => {
   const invalidCases: [string, readonly Value.AssetValuePolicy[]][] = [
     [
       "policy longer than 32 bytes",
-      [{ policy: new Uint8Array(33), tokens: [{ name: bytes(), quantity: 1n }] }]
+      [
+        {
+          policy: new Uint8Array(33),
+          tokens: [{ name: bytes(), quantity: 1n }]
+        }
+      ]
     ],
     [
       "token longer than 32 bytes",
-      [{ policy: bytes(), tokens: [{ name: new Uint8Array(33), quantity: 1n }] }]
+      [
+        {
+          policy: bytes(),
+          tokens: [{ name: new Uint8Array(33), quantity: 1n }]
+        }
+      ]
     ],
     [
       "unordered policies",
@@ -162,13 +172,13 @@ describe("UPLC Value constants", () => {
 
   for (const [description, entries] of invalidCases) {
     it(`rejects ${description}`, () => {
-      expect(Either.isLeft(Value.makeAssetValue(entries))).toBeTrue()
+      expect(Result.isFailure(Value.makeAssetValue(entries))).toBeTrue()
     })
   }
 
   it("accepts maximum key lengths and signed 128-bit quantities", () => {
     expect(
-      Either.isRight(
+      Result.isSuccess(
         Value.makeAssetValue([
           {
             policy: new Uint8Array(32),
@@ -198,13 +208,13 @@ describe("UPLC Value operations", () => {
   ])
 
   it("inserts, replaces, deletes, and looks up coins", () => {
-    const inserted = Either.getOrThrow(
+    const inserted = Result.getOrThrow(
       Value.insertCoin(bytes(2), bytes(1), 9n, original)
     )
-    const replaced = Either.getOrThrow(
+    const replaced = Result.getOrThrow(
       Value.insertCoin(bytes(1), bytes(1), 11n, inserted)
     )
-    const deleted = Either.getOrThrow(
+    const deleted = Result.getOrThrow(
       Value.insertCoin(bytes(1), bytes(2), 0n, replaced)
     )
 
@@ -216,10 +226,14 @@ describe("UPLC Value operations", () => {
 
   it("allows overlong deletion keys but rejects overlong insertion keys", () => {
     expect(
-      Either.isRight(Value.insertCoin(new Uint8Array(33), bytes(), 0n, original))
+      Result.isSuccess(
+        Value.insertCoin(new Uint8Array(33), bytes(), 0n, original)
+      )
     ).toBeTrue()
     expect(
-      Either.isLeft(Value.insertCoin(new Uint8Array(33), bytes(), 1n, original))
+      Result.isFailure(
+        Value.insertCoin(new Uint8Array(33), bytes(), 1n, original)
+      )
     ).toBeTrue()
   })
 
@@ -233,12 +247,12 @@ describe("UPLC Value operations", () => {
         ]
       }
     ])
-    const result = Either.getOrThrow(Value.unionAssetValues(original, inverse))
+    const result = Result.getOrThrow(Value.unionAssetValues(original, inverse))
 
     expect(result.totalSize).toBe(1)
     expect(Value.lookupCoin(bytes(1), bytes(2), result)).toBe(9n)
     expect(
-      Either.isLeft(
+      Result.isFailure(
         Value.unionAssetValues(
           assetValue([
             {
@@ -268,18 +282,24 @@ describe("UPLC Value operations", () => {
       }
     ])
 
-    expect(Value.assetValueContains(original, subset)).toEqual(Either.right(true))
-    expect(Value.assetValueContains(subset, original)).toEqual(Either.right(false))
-    expect(Either.isLeft(Value.assetValueContains(original, negative))).toBeTrue()
+    expect(Value.assetValueContains(original, subset)).toEqual(
+      Result.succeed(true)
+    )
+    expect(Value.assetValueContains(subset, original)).toEqual(
+      Result.succeed(false)
+    )
+    expect(
+      Result.isFailure(Value.assetValueContains(original, negative))
+    ).toBeTrue()
   })
 
   it("roundtrips Data strictly and counts Data nodes", () => {
-    const data = Either.getOrThrow(Value.assetValueToData(original))
-    expect(Value.assetValueFromData(data)).toEqual(Either.right(original))
+    const data = Result.getOrThrow(Value.assetValueToData(original))
+    expect(Value.assetValueFromData(data)).toEqual(Result.succeed(original))
     expect(Value.dataNodeCount(data)).toBe(7)
 
     expect(
-      Either.isLeft(
+      Result.isFailure(
         Value.assetValueFromData({
           map: [
             {
@@ -297,18 +317,18 @@ describe("UPLC Value operations", () => {
   })
 
   it("scales, empties on zero, and rejects overflow", () => {
-    expect(Either.getOrThrow(Value.scaleAssetValue(0n, original))).toEqual(
+    expect(Result.getOrThrow(Value.scaleAssetValue(0n, original))).toEqual(
       Value.emptyAssetValue
     )
     expect(
       Value.lookupCoin(
         bytes(1),
         bytes(1),
-        Either.getOrThrow(Value.scaleAssetValue(-2n, original))
+        Result.getOrThrow(Value.scaleAssetValue(-2n, original))
       )
     ).toBe(-10n)
     expect(
-      Either.isLeft(
+      Result.isFailure(
         Value.scaleAssetValue(
           2n,
           assetValue([

@@ -1,4 +1,5 @@
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as Bytes from "./Bytes.js"
 
 /**
@@ -10,15 +11,15 @@ import * as Bytes from "./Bytes.js"
  */
 export function decode(
   bytes: string | number[] | Uint8Array
-): Either.Either<string, Encoding.DecodeException> {
+): Result.Result<string, EncodingError.EncodingError> {
   try {
-    return Either.right(
+    return Result.succeed(
       new TextDecoder("utf-8", { fatal: true }).decode(
         Bytes.toUint8Array(bytes).buffer
       )
     )
   } catch (_e) {
-    return Either.left(Bytes.DecodeException(bytes, "Invalid utf-8 encoding"))
+    return Result.fail(Bytes.DecodeException(bytes, "Invalid utf-8 encoding"))
   }
 }
 

@@ -114,12 +114,12 @@ export class InsufficientBalancingAssets extends Data.TaggedError(
   }
 }
 
-export class GetDatum extends Context.Tag("Cardano.TxBuilder.GetDatum")<
+export class GetDatum extends Context.Service<
   GetDatum,
   (
     datumHash: DatumHash.DatumHash
   ) => Effect.Effect<Uplc.Data.Data, DatumNotFound | Network.ConnectionError>
->() {}
+>()("Cardano.TxBuilder.GetDatum") {}
 
 /**
  * RedeemerInfo contains redundant information making it easy to build the redeemer indices
@@ -1252,9 +1252,9 @@ export interface BabelFeeOptions {
   readonly assetClass: AssetClass.AssetClass
 }
 
-class CurrentTxBuilder extends Context.Tag(
+class CurrentTxBuilder extends Context.Service<CurrentTxBuilder, TxBuilder>()(
   "Cardano.TxBuilder.CurrentTxBuilder"
-)<CurrentTxBuilder, TxBuilder>() {}
+) {}
 
 export const build =
   (options: BuildOptions = {}) =>
@@ -1809,8 +1809,8 @@ const profileRedeemer =
 
       const profile = yield* Uplc.Script.eval(script, args, costModel)
 
-      if (profile.value._tag == "Left") {
-        yield* Console.log(profile.value.left)
+      if (profile.value._tag == "Failure") {
+        yield* Console.log(profile.value.failure)
 
         yield* Console.error(`Script evaluation failed`)
 
@@ -1824,7 +1824,7 @@ const profileRedeemer =
         }
 
         // TODO: return a RuntimeError with nice stack trace
-        return yield* Effect.fail(new Error(profile.value.left.error))
+        return yield* Effect.fail(new Error(profile.value.failure.error))
       }
 
       return profile.cost
@@ -1932,13 +1932,13 @@ const balanceTx = (tx: Tx.Tx) =>
 
         const selected = selectCoinsForBalancing(candidates, amount)
 
-        if (selected._tag == "Left") {
+        if (selected._tag == "Failure") {
           return yield* Effect.fail(
             new InsufficientBalancingAssets(amount, available)
           )
         }
 
-        const extraInputs = selected.right
+        const extraInputs = selected.success
 
         net = Assets.add(net, UTxO.sumAssets(...extraInputs))
 

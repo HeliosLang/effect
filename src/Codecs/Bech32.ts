@@ -1,4 +1,5 @@
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as Base32 from "./Base32.js"
 
 /**
@@ -19,25 +20,23 @@ const PAYLOAD_CODEC = /* @__PURE__ */ Base32.make({
  */
 export function decode(
   encoded: string
-): Either.Either<
+): Result.Result<
   { prefix: string; bytes: number[] },
-  Encoding.DecodeException
+  EncodingError.EncodingError
 > {
   const [prefix, payload] = split(encoded)
 
   if (!verifySplit(prefix, payload)) {
-    return Either.left(
-      Encoding.DecodeException(encoded, "invalid bech32 encoding")
-    )
+    return Result.fail(DecodeException(encoded, "invalid bech32 encoding"))
   }
 
   const bytes = PAYLOAD_CODEC.decode(payload.slice(0, payload.length - 6))
 
-  if (Either.isLeft(bytes)) {
-    return Either.left(bytes.left)
+  if (Result.isFailure(bytes)) {
+    return Result.fail(bytes.failure)
   }
 
-  return Either.right({ prefix, bytes: Array.from(bytes.right) })
+  return Result.succeed({ prefix, bytes: Array.from(bytes.success) })
 }
 
 /**
@@ -195,4 +194,13 @@ function verifySplit(prefix: string, payload: string): boolean {
   }
 
   return true
+}
+
+function DecodeException(input: unknown, message: string) {
+  return new EncodingError.EncodingError({
+    kind: "Decode",
+    module: "Bech32",
+    input,
+    message
+  })
 }

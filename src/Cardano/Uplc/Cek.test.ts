@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Builtins from "./Builtins.js"
 import * as Cek from "./Cek.js"
 import * as Cost from "./Cost.js"
@@ -71,7 +71,7 @@ describe("Cek.eval()", () => {
       costParams: Cost.PARAMS_V1_BABBAGE
     })
 
-    expect(Either.getOrThrow(value)).toEqual({ _tag: "Const", value: 55n })
+    expect(Result.getOrThrow(value)).toEqual({ _tag: "Const", value: 55n })
     expect(cost).toEqual({ cpu: 1860485n, mem: 3710n })
   })
 
@@ -115,7 +115,7 @@ describe("Cek.eval()", () => {
       costParams: Cost.PARAMS_V1_BABBAGE
     })
 
-    expect(Either.getOrThrow(result.value)).toEqual({
+    expect(Result.getOrThrow(result.value)).toEqual({
       _tag: "Const",
       value: 42n
     })
@@ -199,7 +199,7 @@ describe("Cek.eval()", () => {
       costParams: Cost.PARAMS_V1_BABBAGE
     })
 
-    expect(result.value._tag).toBe("Left")
+    expect(result.value._tag).toBe("Failure")
     expect(result.capturedValues).toEqual([
       {
         index: 0,

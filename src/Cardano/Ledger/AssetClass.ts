@@ -1,5 +1,7 @@
-import { Encoding, Schema } from "effect"
+import { Schema, SchemaGetter } from "effect"
+import { Hex } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import * as MintingPolicy from "./MintingPolicy.js"
 
@@ -15,50 +17,51 @@ export function isValid(assetClass: string): assetClass is AssetClass {
   }
 }
 
-export const AssetClass = Schema.transform(
+export const AssetClass = schemaTransform(
   Schema.String,
   Schema.String.pipe(
-    Schema.filter((ac: string): true | string => {
-      if (isValid(ac)) {
-        return true
-      }
+    Schema.check(
+      Schema.makeFilter((ac: string): true | string => {
+        if (isValid(ac)) {
+          return true
+        }
 
-      const issues: string[] = []
+        const issues: string[] = []
 
-      if (!/^[0-9a-fA-F]+$/.test(ac)) {
-        issues.push("must contain only hexadecimal characters")
-      }
+        if (!/^[0-9a-fA-F]+$/.test(ac)) {
+          issues.push("must contain only hexadecimal characters")
+        }
 
-      if (ac.length > 0 && ac.length < 56) {
-        issues.push(
-          `is too short to contain a full 28-byte policy id (${ac.length} hex chars)`
-        )
-      }
+        if (ac.length > 0 && ac.length < 56) {
+          issues.push(
+            `is too short to contain a full 28-byte policy id (${ac.length} hex chars)`
+          )
+        }
 
-      if (ac.length > 120) {
-        issues.push(`is too long (${ac.length} hex chars); expected <= 120`)
-      }
+        if (ac.length > 120) {
+          issues.push(`is too long (${ac.length} hex chars); expected <= 120`)
+        }
 
-      if (ac.length % 2 !== 0) {
-        issues.push(`must contain an even number of hex chars (${ac.length})`)
-      }
+        if (ac.length % 2 !== 0) {
+          issues.push(`must contain an even number of hex chars (${ac.length})`)
+        }
 
-      if (issues.length === 0) {
-        issues.push("failed Ledger.AssetClass validation")
-      }
+        if (issues.length === 0) {
+          issues.push("failed Ledger.AssetClass validation")
+        }
 
-      return `Invalid Cardano AssetClass '${JSON.stringify(ac)}': ${issues.join("; ")}`
-    }),
+        return `Invalid Cardano AssetClass '${JSON.stringify(ac)}': ${issues.join("; ")}`
+      })
+    ),
     Schema.brand("AssetClass")
   ),
   {
-    strict: false,
-    decode: (s) => s.split(".").join(""),
-    encode: (s) => s
+    decode: SchemaGetter.transform((s) => s.split(".").join("")),
+    encode: SchemaGetter.transform((s) => s)
   }
 )
 
-export type AssetClass = Schema.Schema.Type<typeof AssetClass>
+export type AssetClass = typeof AssetClass.Type
 
 export const ADA = "" as AssetClass
 
@@ -75,20 +78,18 @@ export function make(
 
     return ADA
   } else {
-    return (policy +
-      Encoding.encodeHex(Bytes.toUint8Array(tokenName))) as AssetClass
+    return (policy + Hex.encode(Bytes.toUint8Array(tokenName))) as AssetClass
   }
 }
 
-export const FromUplcData = Schema.transform(
+export const FromUplcData = schemaTransform(
   Data.EnumVariant(0, {
     policy: MintingPolicy.FromUplcData,
     tokenName: Data.ByteArray
   }),
   AssetClass,
   {
-    strict: true,
-    decode: ({ policy, tokenName }) => {
+    decode: SchemaGetter.transform(({ policy, tokenName }) => {
       if (policy == "") {
         if (tokenName.length != 0) {
           throw new Error(
@@ -98,15 +99,15 @@ export const FromUplcData = Schema.transform(
 
         return ADA
       } else {
-        return policy + Encoding.encodeHex(tokenName)
+        return policy + Hex.encode(tokenName)
       }
-    },
-    encode: (assetClass) => {
+    }),
+    encode: SchemaGetter.transform((assetClass) => {
       return {
         policy: policy(assetClass),
         tokenName: Bytes.toUint8Array(tokenName(assetClass))
       }
-    }
+    })
   }
 )
 

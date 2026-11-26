@@ -1,6 +1,7 @@
-import { Effect, Either, ParseResult, Schema, SchemaAST } from "effect"
+import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import * as Credential from "./Credential.js"
 import * as DRep from "./DRep.js"
@@ -78,16 +79,16 @@ export const FromUplcData = Data.Enum({
     poolId: PubKeyHash.FromUplcData,
     epoch: Data.Int
   }
-}) as Schema.Schema<DCert, Data.Data>
+}) as Schema.Codec<DCert, Data.Data>
 
-const decodeV3 = (
-  data: Data.Data,
-  ast: SchemaAST.AST
-): Effect.Effect<DCert, ParseResult.ParseIssue> =>
+const decodeV3 = (data: Data.Data): Effect.Effect<DCert, SchemaIssue.Issue> =>
   Effect.gen(function* () {
     if (!("fields" in data)) {
-      return yield* ParseResult.fail(
-        new ParseResult.Unexpected(data, "expected TxCert ConstrData")
+      return yield* Effect.fail(
+        new SchemaIssue.InvalidValue(
+          { message: "expected TxCert ConstrData" },
+          data
+        )
       )
     }
 
@@ -99,21 +100,21 @@ const decodeV3 = (
       case 0:
         return {
           _tag: "Registration" as const,
-          credential: yield* Schema.decodeUnknown(Credential.FromUplcData)(
-            field(0)
-          )
+          credential: yield* Schema.decodeUnknownEffect(
+            Credential.FromUplcData
+          )(field(0))
         }
       case 1:
         return {
           _tag: "Deregistration" as const,
-          credential: yield* Schema.decodeUnknown(Credential.FromUplcData)(
-            field(0)
-          )
+          credential: yield* Schema.decodeUnknownEffect(
+            Credential.FromUplcData
+          )(field(0))
         }
       case 2: {
-        const credential = yield* Schema.decodeUnknown(Credential.FromUplcData)(
-          field(0)
-        )
+        const credential = yield* Schema.decodeUnknownEffect(
+          Credential.FromUplcData
+        )(field(0))
         const delegatee = field(1)
 
         if (
@@ -121,10 +122,13 @@ const decodeV3 = (
           delegatee.constructor !== 0 ||
           delegatee.fields[0] === undefined
         ) {
-          return yield* ParseResult.fail(
-            new ParseResult.Unexpected(
-              delegatee,
-              "only stake-pool delegation maps to the legacy DCert model"
+          return yield* Effect.fail(
+            new SchemaIssue.InvalidValue(
+              {
+                message:
+                  "only stake-pool delegation maps to the legacy DCert model"
+              },
+              delegatee
             )
           )
         }
@@ -132,7 +136,7 @@ const decodeV3 = (
         return {
           _tag: "Delegation" as const,
           credential,
-          poolId: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(
+          poolId: yield* Schema.decodeUnknownEffect(PubKeyHash.FromUplcData)(
             delegatee.fields[0]
           )
         }
@@ -145,30 +149,36 @@ const decodeV3 = (
           delegatee.constructor !== 1 ||
           delegatee.fields[0] === undefined
         ) {
-          return yield* ParseResult.fail(
-            new ParseResult.Unexpected(
-              delegatee,
-              "expected vote delegatee in registration certificate"
+          return yield* Effect.fail(
+            new SchemaIssue.InvalidValue(
+              {
+                message: "expected vote delegatee in registration certificate"
+              },
+              delegatee
             )
           )
         }
 
         return {
           _tag: "RegistrationAndVoteDelegation" as const,
-          credential: yield* Schema.decodeUnknown(Credential.FromUplcData)(
-            field(0)
-          ),
-          drep: yield* Schema.decodeUnknown(DRep.FromUplcData)(
+          credential: yield* Schema.decodeUnknownEffect(
+            Credential.FromUplcData
+          )(field(0)),
+          drep: yield* Schema.decodeUnknownEffect(DRep.FromUplcData)(
             delegatee.fields[0]
           ),
-          deposit: yield* Schema.decodeUnknown(Data.BigInt)(field(2))
+          deposit: yield* Schema.decodeUnknownEffect(Data.BigInt)(field(2))
         }
       }
       case 7:
         return {
           _tag: "RegisterPool" as const,
-          id: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(field(0)),
-          vrf: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(field(1)),
+          id: yield* Schema.decodeUnknownEffect(PubKeyHash.FromUplcData)(
+            field(0)
+          ),
+          vrf: yield* Schema.decodeUnknownEffect(PubKeyHash.FromUplcData)(
+            field(1)
+          ),
           pledge: 0n,
           margin: 0,
           owners: []
@@ -176,23 +186,24 @@ const decodeV3 = (
       case 8:
         return {
           _tag: "RetirePool" as const,
-          poolId: yield* Schema.decodeUnknown(PubKeyHash.FromUplcData)(
+          poolId: yield* Schema.decodeUnknownEffect(PubKeyHash.FromUplcData)(
             field(0)
           ),
-          epoch: yield* Schema.decodeUnknown(Data.Int)(field(1))
+          epoch: yield* Schema.decodeUnknownEffect(Data.Int)(field(1))
         }
       default:
-        return yield* ParseResult.fail(
-          new ParseResult.Forbidden(
-            ast,
-            data,
-            `unsupported Plutus V3 TxCert constructor ${data.constructor}`
+        return yield* Effect.fail(
+          new SchemaIssue.Forbidden(
+            {
+              message: `unsupported Plutus V3 TxCert constructor ${data.constructor}`
+            },
+            data
           )
         )
     }
   }).pipe(
     Effect.mapError((error) =>
-      error instanceof ParseResult.ParseError ? error.issue : error
+      error instanceof Schema.SchemaError ? error.issue : error
     )
   )
 
@@ -239,15 +250,19 @@ const encodeV3 = (dcert: DCert): Data.Data => {
   }
 }
 
-export const FromUplcDataV3: Schema.Schema<DCert, Data.Data> =
-  Schema.transformOrFail(Data.Data, Schema.Any, {
-    strict: true,
-    decode: (data, _, ast) => decodeV3(data, ast),
-    encode: (dcert) => ParseResult.succeed(encodeV3(dcert as DCert))
-  })
+export const FromUplcDataV3: Schema.Codec<DCert, Data.Data> = schemaTransform(
+  Data.Data,
+  Schema.Any,
+  {
+    decode: SchemaGetter.transformEffect((data) => decodeV3(data)),
+    encode: SchemaGetter.transformEffect((dcert) =>
+      Effect.succeed(encodeV3(dcert as DCert))
+    )
+  }
+)
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<DCert> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
 
     const [tag, decodeItem] = yield* Cbor.decodeTagged(stream)
@@ -277,7 +292,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<DCert> =>
           deposit: yield* decodeItem(Cbor.decodeInt)
         }
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(stream, `unhandled tag '${tag}'`)
         )
     }

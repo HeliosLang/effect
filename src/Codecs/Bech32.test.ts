@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Bech32 from "./Bech32.js"
 import * as Utf8 from "./Utf8.js"
 
@@ -26,11 +26,11 @@ describe("Bech32.encode", () => {
 
 describe("Bech32.decode", () => {
   it("fails for empty string", () => {
-    expect(Bech32.decode("")._tag).toBe("Left")
+    expect(Bech32.decode("")._tag).toBe("Failure")
   })
 
   it("fails for random string", () => {
-    expect(Bech32.decode("balbalbal")._tag).toBe("Left")
+    expect(Bech32.decode("balbalbal")._tag).toBe("Failure")
   })
 
   it('returns #70a9508f015cfbcffc3d88ac4c1c934b5b82d2bb281d464672f6c49539 for "addr_test1wz54prcptnaullpa3zkyc8ynfddc954m9qw5v3nj7mzf2wggs2uld"', () => {
@@ -39,7 +39,7 @@ describe("Bech32.decode", () => {
         "addr_test1wz54prcptnaullpa3zkyc8ynfddc954m9qw5v3nj7mzf2wggs2uld"
       )
     ).toEqual(
-      Either.right({
+      Result.succeed({
         prefix: "addr_test",
         bytes: [
           0x70, 0xa9, 0x50, 0x8f, 0x01, 0x5c, 0xfb, 0xcf, 0xfc, 0x3d, 0x88,
@@ -56,7 +56,7 @@ describe("Bech32.decode", () => {
         "script1agrmwv7exgffcdu27cn5xmnuhsh0p0ukuqpkhdgm800xksw7e2w"
       )
     ).toEqual(
-      Either.right({
+      Result.succeed({
         prefix: "script",
         bytes: [
           0xea, 0x07, 0xb7, 0x33, 0xd9, 0x32, 0x12, 0x9c, 0x37, 0x8a, 0xf6,
@@ -93,12 +93,11 @@ describe("Bech32.isValid", () => {
 describe("Bech32.decode()/Bech32.encode() roundtrip", () => {
   const roundtrip = (encoded: string): string => {
     const decodeResult = Bech32.decode(encoded)
-    if (Either.isLeft(decodeResult)) {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
-      throw decodeResult.left
+    if (Result.isFailure(decodeResult)) {
+      throw decodeResult.failure
     }
 
-    const { prefix, bytes } = decodeResult.right
+    const { prefix, bytes } = decodeResult.success
 
     return Bech32.encode(prefix, bytes)
   }

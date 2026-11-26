@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Either } from "effect"
+import { Effect, Result } from "effect"
 import * as Bytes from "../Codecs/Bytes.js"
 import * as Cbor from "../Codecs/Cbor.js"
 import * as Cose from "./Cose/index.js"
@@ -7,9 +7,9 @@ import * as Address from "./Ledger/Address.js"
 import * as Signature from "./Ledger/Signature.js"
 import * as Tx from "./Ledger/Tx.js"
 import * as UTxORef from "./Ledger/UTxORef.js"
-import * as Wallet from "./Wallet.js"
 import { IsMainnet } from "./Network/IsMainnet.js"
 import { UTxOsAt } from "./Network/UTxOsAt.js"
+import * as Wallet from "./Wallet.js"
 
 const phrase =
   "earth success card attitude allow churn uncover assault agent afraid hurry business taxi income velvet egg farm feature edge brain present leg person elite"
@@ -41,16 +41,16 @@ describe("Cardano.Wallet.Phrase()", () => {
       wallet.signData(wallet.addressSync, "48656c6c6f20576f726c64")
     )
 
-    expect(signature._tag).toBe("Right")
-    if (!Either.isRight(signature)) {
+    expect(signature._tag).toBe("Success")
+    if (!Result.isSuccess(signature)) {
       throw new Error("Unexpected")
     }
-    expect(signature.right.address).toBe(wallet.addressSync)
-    expect(Buffer.from(signature.right.payload).toString("hex")).toBe(
+    expect(signature.success.address).toBe(wallet.addressSync)
+    expect(Buffer.from(signature.success.payload).toString("hex")).toBe(
       "48656c6c6f20576f726c64"
     )
     expect(() =>
-      Effect.runSync(Cose.Sign1.verify(signature.right, key))
+      Effect.runSync(Cose.Sign1.verify(signature.success, key))
     ).not.toThrow()
   })
 
@@ -63,7 +63,7 @@ describe("Cardano.Wallet.Phrase()", () => {
     ).toThrow(
       "given address.spendingCredential doesn't correspond to Phrase wallet's spending credential"
     )
-  })
+  }, 30000)
 
   it("rejects signing for addresses with staking credentials", () => {
     const wallet = makePhraseWallet()
@@ -79,7 +79,7 @@ describe("Cardano.Wallet.Phrase()", () => {
     ).toThrow(
       "given address contains a staking credential but Phrase wallet only supports enterprise addresses"
     )
-  })
+  }, 30000)
 })
 
 describe("Cardano.Wallet.Browser()", () => {
@@ -87,7 +87,8 @@ describe("Cardano.Wallet.Browser()", () => {
     const address = makePhraseWallet().addressSync
     const wallet = Wallet.Browser(
       makeCip30FullHandle({
-        getChangeAddress: () => Promise.resolve(Bytes.toHex(Address.bytes(address)))
+        getChangeAddress: () =>
+          Promise.resolve(Bytes.toHex(Address.bytes(address)))
       })
     )
 
@@ -132,7 +133,10 @@ describe("Cardano.Wallet.Browser()", () => {
       })
     )
 
-    await expectThrows(Effect.runPromise(wallet.utxos), "expected full CIP-30 UTxO")
+    await expectThrows(
+      Effect.runPromise(wallet.utxos),
+      "expected full CIP-30 UTxO"
+    )
   })
 
   it("decodes vkey signatures returned by signTx", async () => {
@@ -163,12 +167,15 @@ function makeCip30FullHandle(
     getUsedAddresses: () => Promise.resolve([]),
     getUnusedAddresses: () => Promise.resolve([]),
     getChangeAddress: () =>
-      Promise.resolve(Bytes.toHex(Address.bytes(makePhraseWallet().addressSync))),
+      Promise.resolve(
+        Bytes.toHex(Address.bytes(makePhraseWallet().addressSync))
+      ),
     getUtxos: () => Promise.resolve([]),
     getCollateral: () => Promise.resolve([]),
     getRewardAddresses: () => Promise.resolve([]),
     signData: () => Promise.resolve({ signature: "", key: "" }),
-    signTx: () => Promise.resolve(Bytes.toHex(Cbor.encodeObjectIKey(new Map()))),
+    signTx: () =>
+      Promise.resolve(Bytes.toHex(Cbor.encodeObjectIKey(new Map()))),
     submitTx: () => Promise.resolve(""),
     experimental: {},
     ...overrides

@@ -10,9 +10,9 @@ describe("Crypto.Bls12_381 G1 codec", () => {
   it("round-trips a compressed G1 point", () => {
     const decoded = Bls12_381.decodeG1(g1Point)
 
-    expect(decoded._tag).toBe("Right")
-    if (decoded._tag == "Right") {
-      expect(Bytes.toHex(Bls12_381.encodeG1(decoded.right))).toBe(
+    expect(decoded._tag).toBe("Success")
+    if (decoded._tag == "Success") {
+      expect(Bytes.toHex(Bls12_381.encodeG1(decoded.success))).toBe(
         Bytes.toHex(g1Point)
       )
     }
@@ -25,7 +25,7 @@ describe("Crypto.Bls12_381 G1 codec", () => {
       )
     )
 
-    expect(decoded._tag).toBe("Left")
+    expect(decoded._tag).toBe("Failure")
   })
 
   it("compresses the G1 generator", () => {

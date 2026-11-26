@@ -1,25 +1,33 @@
-import { Context, Effect, Option, ParseResult, Schema } from "effect"
+import {
+  Context,
+  Effect,
+  Option,
+  Schema,
+  SchemaGetter,
+  SchemaIssue
+} from "effect"
+import { schemaTransform } from "../SchemaTransform.js"
+import {
+  type Assets,
+  FromUplcData as AssetsFromUplcData,
+  nonAdaPolicies
+} from "./Ledger/Assets.js"
+import { FromUplcData as CredentialFromUplcData } from "./Ledger/Credential.js"
 import {
   FromUplcData as DatumHashFromUplcData,
   hash as hashDatum
 } from "./Ledger/DatumHash.js"
-import { FromUplcData as MintingPolicyFromUplcData } from "./Ledger/MintingPolicy.js"
-import {
-  FromUplcData as AssetsFromUplcData,
-  type Assets,
-  nonAdaPolicies
-} from "./Ledger/Assets.js"
 import {
   FromUplcData as DCertFromUplcData,
   FromUplcDataV3 as DCertFromUplcDataV3
 } from "./Ledger/DCert.js"
+import { FromUplcData as MintingPolicyFromUplcData } from "./Ledger/MintingPolicy.js"
 import { FromUplcData as PubKeyHashFromUplcData } from "./Ledger/PubKeyHash.js"
 import { Redeemer } from "./Ledger/Redeemer.js"
 import {
   FromUplcData as RewardAddressFromUplcData,
   credential as rewardAddressCredential
 } from "./Ledger/RewardAddress.js"
-import { FromUplcData as CredentialFromUplcData } from "./Ledger/Credential.js"
 import { type Tx, hash as hashTx, inputDatum } from "./Ledger/Tx.js"
 import {
   FromUplcData as TxHashFromUplcData,
@@ -50,38 +58,35 @@ export const makeArgs = (version: 1 | 2 | 3, tx: Tx, redeemerIndex: number) =>
     }
   })
 
-const LovelaceFromData = Schema.transform(
+const LovelaceFromData = schemaTransform(
   AssetsFromUplcData(false),
-  Schema.BigIntFromSelf,
+  Schema.BigInt,
   {
-    strict: true,
-    decode: (assets: Assets) => assets[""],
-    encode: (fee: bigint) => ({ "": fee })
+    decode: SchemaGetter.transform((assets: Assets) => assets[""]),
+    encode: SchemaGetter.transform((fee: bigint) => ({ "": fee }))
   }
 )
 
 /**
  * in V2, 0 lovelace is prepended
  */
-const MintedAssetsV2 = Schema.transform(
+const MintedAssetsV2 = schemaTransform(
   AssetsFromUplcData(true),
-  Schema.typeSchema(AssetsFromUplcData(true)),
+  Schema.toType(AssetsFromUplcData(true)),
   {
-    strict: true,
-    decode: (assets) => assets,
-    encode: (assets) => ({ "": 0n, ...assets })
+    decode: SchemaGetter.transform((assets) => assets),
+    encode: SchemaGetter.transform((assets) => ({ "": 0n, ...assets }))
   }
 )
 
-const ValiditySlotRange = Schema.transformOrFail(
+const ValiditySlotRange = schemaTransform(
   Data.TimeRange,
   Schema.Struct({
     firstValidSlot: Schema.optional(Schema.Int),
     lastValidSlot: Schema.optional(Schema.Int)
   }),
   {
-    strict: true,
-    decode: (tr) =>
+    decode: SchemaGetter.transformEffect((tr) =>
       Effect.zip(
         Number.isFinite(tr.start)
           ? Params.timeToSlot(tr.start)
@@ -94,8 +99,9 @@ const ValiditySlotRange = Schema.transformOrFail(
           firstValidSlot,
           lastValidSlot
         }))
-      ),
-    encode: (tr) =>
+      )
+    ),
+    encode: SchemaGetter.transformEffect((tr) =>
       Effect.zip(
         tr.firstValidSlot === undefined
           ? Effect.succeed(Number.NEGATIVE_INFINITY)
@@ -104,6 +110,7 @@ const ValiditySlotRange = Schema.transformOrFail(
           ? Effect.succeed(Number.POSITIVE_INFINITY)
           : Params.slotToTime(tr.lastValidSlot)
       ).pipe(Effect.map(([start, end]): Data.TimeRange => ({ start, end })))
+    )
   }
 )
 
@@ -122,7 +129,7 @@ const TxInfoV2 = Data.EnumVariant(0, {
   txHash: Data.EnumVariant(0, { hash: TxHashFromUplcData })
 })
 
-type TxInfoV2 = Schema.Schema.Type<typeof TxInfoV2>
+type TxInfoV2 = typeof TxInfoV2.Type
 
 /**
  * Only use for testing!
@@ -149,14 +156,14 @@ export const TxInfoV3 = Data.EnumVariant(0, {
 /**
  * Exported for testing
  */
-export class CurrentTx extends Context.Tag(
+export class CurrentTx extends Context.Service<CurrentTx, Tx>()(
   "Cardano.Uplc.ScriptContext.CurrentTx"
-)<CurrentTx, Tx>() {}
+) {}
 
 /**
  * Uses same tags as Redeemer to make encoding easy
  */
-const PurposeV2 = Schema.transformOrFail(
+const PurposeV2 = schemaTransform(
   Data.Enum({
     Minting: {
       policy: MintingPolicyFromUplcData
@@ -171,18 +178,17 @@ const PurposeV2 = Schema.transformOrFail(
       dcert: DCertFromUplcData
     }
   }),
-  Schema.typeSchema(Redeemer),
+  Schema.toType(Redeemer),
   {
-    strict: true,
-    decode: (purpose, _, ast) =>
-      ParseResult.fail(
-        new ParseResult.Forbidden(
-          ast,
-          purpose,
-          "Can't decode purpose into redeemer."
+    decode: SchemaGetter.transformEffect((purpose) =>
+      Effect.fail(
+        new SchemaIssue.Forbidden(
+          { message: "Can't decode purpose into redeemer." },
+          purpose
         )
-      ),
-    encode: (redeemer: Redeemer) =>
+      )
+    ),
+    encode: SchemaGetter.transformEffect((redeemer: Redeemer) =>
       CurrentTx.pipe(
         Effect.map((tx) => {
           switch (redeemer._tag) {
@@ -209,6 +215,7 @@ const PurposeV2 = Schema.transformOrFail(
           }
         })
       )
+    )
   }
 )
 
@@ -217,7 +224,7 @@ const PurposeV2 = Schema.transformOrFail(
  *
  * Only exported for testing
  */
-export const PurposeV3 = Schema.transformOrFail(
+export const PurposeV3 = schemaTransform(
   Data.Enum({
     Minting: {
       policy: MintingPolicyFromUplcData
@@ -233,18 +240,17 @@ export const PurposeV3 = Schema.transformOrFail(
       dcert: DCertFromUplcDataV3
     }
   }),
-  Schema.typeSchema(Redeemer),
+  Schema.toType(Redeemer),
   {
-    strict: true,
-    decode: (purpose, _, ast) =>
-      ParseResult.fail(
-        new ParseResult.Forbidden(
-          ast,
-          purpose,
-          "Can't decode purpose into redeemer."
+    decode: SchemaGetter.transformEffect((purpose) =>
+      Effect.fail(
+        new SchemaIssue.Forbidden(
+          { message: "Can't decode purpose into redeemer." },
+          purpose
         )
-      ),
-    encode: (redeemer: Redeemer) =>
+      )
+    ),
+    encode: SchemaGetter.transformEffect((redeemer: Redeemer) =>
       CurrentTx.pipe(
         Effect.map((tx) => {
           switch (redeemer._tag) {
@@ -275,6 +281,7 @@ export const PurposeV3 = Schema.transformOrFail(
           }
         })
       )
+    )
   }
 )
 
@@ -282,7 +289,7 @@ export const PurposeV3 = Schema.transformOrFail(
  * ScriptInfo differs from ScriptPurpose only for spending, where it also
  * carries the resolved datum.
  */
-export const ScriptInfoV3 = Schema.transformOrFail(
+export const ScriptInfoV3 = schemaTransform(
   Data.Enum({
     Minting: {
       policy: MintingPolicyFromUplcData
@@ -299,18 +306,17 @@ export const ScriptInfoV3 = Schema.transformOrFail(
       dcert: DCertFromUplcDataV3
     }
   }),
-  Schema.typeSchema(Redeemer),
+  Schema.toType(Redeemer),
   {
-    strict: true,
-    decode: (purpose, _, ast) =>
-      ParseResult.fail(
-        new ParseResult.Forbidden(
-          ast,
-          purpose,
-          "Can't decode script info into redeemer."
+    decode: SchemaGetter.transformEffect((purpose) =>
+      Effect.fail(
+        new SchemaIssue.Forbidden(
+          { message: "Can't decode script info into redeemer." },
+          purpose
         )
-      ),
-    encode: (redeemer: Redeemer) =>
+      )
+    ),
+    encode: SchemaGetter.transformEffect((redeemer: Redeemer) =>
       CurrentTx.pipe(
         Effect.map((tx) => {
           switch (redeemer._tag) {
@@ -323,7 +329,7 @@ export const ScriptInfoV3 = Schema.transformOrFail(
               return {
                 _tag: "Spending" as const,
                 ref: tx.body.inputs[redeemer.inputIndex].ref,
-                datum: Option.fromNullable(inputDatum(redeemer.inputIndex)(tx))
+                datum: Option.fromNullishOr(inputDatum(redeemer.inputIndex)(tx))
               }
             case "Rewarding":
               return {
@@ -341,6 +347,7 @@ export const ScriptInfoV3 = Schema.transformOrFail(
           }
         })
       )
+    )
   }
 )
 
@@ -349,12 +356,12 @@ const makeArgsV2 = (tx: Tx, redeemerIndex: number) =>
     const redeemer = tx.witnesses.redeemers[redeemerIndex]
 
     const purposes = yield* Effect.all(
-      tx.witnesses.redeemers.map((r) => Schema.encode(PurposeV2)(r))
+      tx.witnesses.redeemers.map((r) => Schema.encodeEffect(PurposeV2)(r))
     ).pipe(Effect.provideService(CurrentTx, tx))
 
     const purpose = purposes[redeemerIndex]
 
-    const txInfo = yield* Schema.encode(TxInfoV2)({
+    const txInfo = yield* Schema.encodeEffect(TxInfoV2)({
       inputs: tx.body.inputs,
       refInputs: tx.body.refInputs,
       outputs: tx.body.outputs,
@@ -405,14 +412,14 @@ const makeArgsV3 = (tx: Tx, redeemerIndex: number) =>
     const redeemer = tx.witnesses.redeemers[redeemerIndex]
 
     const purposes = yield* Effect.all(
-      tx.witnesses.redeemers.map((r) => Schema.encode(PurposeV3)(r))
+      tx.witnesses.redeemers.map((r) => Schema.encodeEffect(PurposeV3)(r))
     ).pipe(Effect.provideService(CurrentTx, tx))
 
-    const scriptInfo = yield* Schema.encode(ScriptInfoV3)(redeemer).pipe(
+    const scriptInfo = yield* Schema.encodeEffect(ScriptInfoV3)(redeemer).pipe(
       Effect.provideService(CurrentTx, tx)
     )
 
-    const txInfo = yield* Schema.encode(TxInfoV3)({
+    const txInfo = yield* Schema.encodeEffect(TxInfoV3)({
       inputs: tx.body.inputs,
       refInputs: tx.body.refInputs,
       outputs: tx.body.outputs,

@@ -1,5 +1,5 @@
-import { Effect, Either } from "effect"
-import { describe, it, expect } from "bun:test"
+import { describe, expect, it } from "bun:test"
+import { Effect, Result } from "effect"
 import * as Base32 from "./Base32.js"
 import * as Utf8 from "./Utf8.js"
 
@@ -120,67 +120,69 @@ describe("Base32.decode()", () => {
   })
 
   it("returns [] for an empty string", () => {
-    expect(Base32.DEFAULT.decode("")).toEqual(Either.right(new Uint8Array([])))
+    expect(Base32.DEFAULT.decode("")).toEqual(
+      Result.succeed(new Uint8Array([]))
+    )
   })
 
   it('returns the utf-8 bytes of "f" for "my"', () => {
     expect(paddingLessCodec.decode("my")).toEqual(
-      Either.right(Utf8.encode("f"))
+      Result.succeed(Utf8.encode("f"))
     )
   })
 
   it('returns the utf-8 bytes of "fo" for "mzxq"', () => {
     expect(Base32.DEFAULT.decode("mzxq")).toEqual(
-      Either.right(Utf8.encode("fo"))
+      Result.succeed(Utf8.encode("fo"))
     )
   })
 
   it('fails for "mzxq" if strict', () => {
-    expect(paddingCodec.decode("mzxq")._tag).toBe("Left")
+    expect(paddingCodec.decode("mzxq")._tag).toBe("Failure")
   })
 
   it('returns the utf-8 btyes of "foo" for "mzxw6"', () => {
     expect(Base32.DEFAULT.decode("mzxw6")).toEqual(
-      Either.right(Utf8.encode("foo"))
+      Result.succeed(Utf8.encode("foo"))
     )
   })
 
   it('returns the utf-8 bytes of "foob" for "mzxw6yq"', () => {
     expect(Base32.DEFAULT.decode("mzxw6yq")).toEqual(
-      Either.right(Utf8.encode("foob"))
+      Result.succeed(Utf8.encode("foob"))
     )
   })
 
   it('returns the utf-8 bytes of "fooba" for "mzxw6ytb"', () => {
     expect(Base32.DEFAULT.decode("mzxw6ytb")).toEqual(
-      Either.right(Utf8.encode("fooba"))
+      Result.succeed(Utf8.encode("fooba"))
     )
   })
 
   it('returns the utf-8 bytes of "foobar" for "mzxw6ytboi"', () => {
     expect(Base32.DEFAULT.decode("mzxw6ytboi")).toEqual(
-      Either.right(Utf8.encode("foobar"))
+      Result.succeed(Utf8.encode("foobar"))
     )
   })
 
   it('fails for "0" (invalid char)', () => {
-    expect(Base32.DEFAULT.decode("0")._tag).toBe("Left")
+    expect(Base32.DEFAULT.decode("0")._tag).toBe("Failure")
   })
 
   it('fails for "1" (invalid char)', () => {
-    expect(Base32.DEFAULT.decode("1")._tag).toBe("Left")
+    expect(Base32.DEFAULT.decode("1")._tag).toBe("Failure")
   })
 
   it('fails for "8" (invalid char)', () => {
-    expect(Base32.DEFAULT.decode("8")._tag).toBe("Left")
+    expect(Base32.DEFAULT.decode("8")._tag).toBe("Failure")
   })
 
   it('fails for "9" (invalid char)', () => {
-    expect(Base32.DEFAULT.decode("9")._tag).toBe("Left")
+    expect(Base32.DEFAULT.decode("9")._tag).toBe("Failure")
   })
 
   it('fails for "$" (invalid char)', () => {
-    expect(Base32.DEFAULT.decode("$")._tag).toBe("Left")
+    expect(Base32.DEFAULT.decode("$")._tag).toBe("Failure")
   })
 
   it('returns the same for "mzxw6ytboi" as for "MZXW6YTBOI" (case insensitive)', () => {
@@ -194,7 +196,9 @@ describe("Base32.decode()", () => {
 
 describe("Base32.decode()/Base32.encode() roundtrip", () => {
   function roundtrip(encoded: string): string {
-    return Base32.DEFAULT.encode(Effect.runSync(Base32.DEFAULT.decode(encoded)))
+    return Base32.DEFAULT.encode(
+      Effect.runSync(Effect.fromResult(Base32.DEFAULT.decode(encoded)))
+    )
   }
 
   it("fails for foo=====", () => {

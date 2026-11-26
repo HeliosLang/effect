@@ -1,4 +1,4 @@
-import { Either } from "effect"
+import { Result } from "effect"
 import type { Builtin } from "./Builtins.js"
 import * as Cost from "./Cost.js"
 import type {
@@ -350,7 +350,7 @@ type CaseScrutineeFrame = {
  * Return value is optional and can be omitted if the UplcValue doesn't suffice to contain it (eg. lambda functions).
  */
 export type Result = {
-  value: Either.Either<Value, { error: string; callSites: CallSite[] }>
+  value: Result.Result<Value, { error: string; callSites: CallSite[] }>
   cost: Cost.Cost
   logs: { message: string; callSite?: CallSite | undefined }[]
   breakdown: Cost.Breakdown
@@ -493,7 +493,7 @@ function eval$(entryPoint: Term, evalContext: EvalContext): Result {
 
   if (state.kind == "success") {
     return {
-      value: Either.right(state.value),
+      value: Result.succeed(state.value),
       cost: {
         mem: tracker.mem,
         cpu: tracker.cpu
@@ -504,7 +504,7 @@ function eval$(entryPoint: Term, evalContext: EvalContext): Result {
     }
   } else if (state.kind == "error") {
     return {
-      value: Either.left({
+      value: Result.fail({
         error: state.message,
         callSites: state.stack.callSites
       }),
@@ -1207,16 +1207,16 @@ function reduceApplyToFrame(
           }
         })
 
-        if (callResult._tag == "Left") {
+        if (callResult._tag == "Failure") {
           return {
             kind: "error",
-            message: callResult.left.message + ` (in ${b.name})`,
+            message: callResult.failure.message + ` (in ${b.name})`,
             stack: pushStackCallSites(frameStack, ...callSites)
           }
         } else {
           return {
             kind: "reducing",
-            value: callResult.right,
+            value: callResult.success,
             frames
           }
         }

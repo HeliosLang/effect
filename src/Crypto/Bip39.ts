@@ -1,4 +1,4 @@
-import { Data, Either } from "effect"
+import { Data, Result } from "effect"
 import * as Bits from "../Codecs/Bits.js"
 import * as Bytes from "../Codecs/Bytes.js"
 import * as Sha2_256 from "./Sha2_256.js"
@@ -54,7 +54,7 @@ export function clean(phrase: string | string[]): string[] {
 export const phraseToEntropy = (
   phrase: string | string[],
   dict: string[] = English
-): Either.Either<
+): Result.Result<
   Uint8Array,
   InvalidPhraseLength | InvalidWord | InvalidChecksum
 > => {
@@ -69,7 +69,7 @@ export const phraseToEntropy = (
       words.length == 24
     )
   ) {
-    return Either.left(new InvalidPhraseLength(words.length))
+    return Result.fail(new InvalidPhraseLength(words.length))
   }
 
   const bw = Bits.makeWriter()
@@ -78,7 +78,7 @@ export const phraseToEntropy = (
     const i = dict.indexOf(w)
 
     if (i == -1) {
-      return Either.left(new InvalidWord(w))
+      return Result.fail(new InvalidWord(w))
     }
 
     bw.writeBits(Bits.pad(i.toString(2), 11))
@@ -87,15 +87,15 @@ export const phraseToEntropy = (
   const nChecksumBits = words.length / 3
 
   if (nChecksumBits % 1.0 != 0.0) {
-    return Either.left(new InvalidChecksum("bad nChecksumBits"))
+    return Result.fail(new InvalidChecksum("bad nChecksumBits"))
   }
 
   if (nChecksumBits < 4) {
-    return Either.left(new InvalidChecksum("too few checksum bits"))
+    return Result.fail(new InvalidChecksum("too few checksum bits"))
   }
 
   if (nChecksumBits > 8) {
-    return Either.left(new InvalidChecksum("too many checksum bits"))
+    return Result.fail(new InvalidChecksum("too many checksum bits"))
   }
 
   const checksum = bw.pop(nChecksumBits)
@@ -108,23 +108,23 @@ export const phraseToEntropy = (
       nChecksumBits
     ) != checksum
   ) {
-    return Either.left(new InvalidChecksum())
+    return Result.fail(new InvalidChecksum())
   }
 
-  return Either.right(Bytes.toUint8Array(entropy))
+  return Result.succeed(Bytes.toUint8Array(entropy))
 }
 
 export function isValidPhrase(
   phrase: string | string[],
   dict: string[] = English
 ): boolean {
-  return phraseToEntropy(phrase, dict)._tag == "Right"
+  return phraseToEntropy(phrase, dict)._tag == "Success"
 }
 
 export const entropyToPhrase = (
   entropy: Uint8Array,
   dict: string[] = English
-): Either.Either<string[], InvalidEntropyLength> => {
+): Result.Result<string[], InvalidEntropyLength> => {
   if (
     !(
       entropy.length == 16 ||
@@ -134,7 +134,7 @@ export const entropyToPhrase = (
       entropy.length == 32
     )
   ) {
-    return Either.left(new InvalidEntropyLength(entropy.length))
+    return Result.fail(new InvalidEntropyLength(entropy.length))
   }
 
   const nChecksumBits = entropy.length / 4
@@ -189,7 +189,7 @@ export const entropyToPhrase = (
     throw new Error("internal error: invalid phrase")
   }
 
-  return Either.right(words)
+  return Result.succeed(words)
 }
 
 /**

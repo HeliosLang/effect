@@ -1,10 +1,11 @@
-import { Data, Either, Encoding } from "effect"
+import { Data, Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as BigEndian from "../../Codecs/BigEndian.js"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as LittleEndian from "../../Codecs/LittleEndian.js"
 import * as Utf8 from "../../Codecs/Utf8.js"
 import * as Crypto from "../../Crypto/index.js"
-import type { MachineContext, Value as CekValue } from "./Cek.js"
+import type { Value as CekValue, MachineContext } from "./Cek.js"
 import * as Cost from "./Cost.js"
 import { toString as dataToString, encode as encodeData } from "./Data.js"
 import * as Type from "./Type.js"
@@ -67,7 +68,7 @@ export type Builtin = {
   call(
     args: CekValue[],
     ctx: MachineContext
-  ): Either.Either<
+  ): Result.Result<
     CekValue,
     | WrongArgType
     | DivisionByZero
@@ -75,7 +76,7 @@ export type Builtin = {
     | InvalidLength
     | InvalidArgument
     | Value.AssetValueError
-    | Encoding.DecodeException
+    | EncodingError.EncodingError
   >
 }
 
@@ -86,8 +87,8 @@ export const addIntegerV1: Builtin = {
   cpuModel: Cost.Linear(0, 1)(Cost.Max),
   memModel: Cost.Linear(2, 3)(Cost.Max),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a + b }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a + b }))
     )
   }
 }
@@ -99,8 +100,8 @@ export const subtractIntegerV1: Builtin = {
   cpuModel: Cost.Linear(145, 146)(Cost.Max),
   memModel: Cost.Linear(147, 148)(Cost.Max),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a - b }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a - b }))
     )
   }
 }
@@ -124,8 +125,8 @@ export const multiplyIntegerV1: Builtin = {
   cpuModel: Cost.Linear(115, 116)(Cost.Sum),
   memModel: Cost.Linear(117, 118)(Cost.Sum),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a * b }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a * b }))
     )
   }
 }
@@ -149,9 +150,9 @@ export const divideIntegerV1: Builtin = {
   cpuModel: Cost.ConstantBelowDiag(49)(Cost.Linear(50, 51)(Cost.Prod)),
   memModel: Cost.AtLeast(53)(Cost.Diff),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.flatMap(([a, b]) => evalDivide(a, b)),
-      Either.map((value) => ({ _tag: "Const", value }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.flatMap(([a, b]) => evalDivide(a, b)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
   }
 }
@@ -159,13 +160,13 @@ export const divideIntegerV1: Builtin = {
 export function evalDivide(
   x: bigint,
   y: bigint
-): Either.Either<bigint, DivisionByZero> {
+): Result.Result<bigint, DivisionByZero> {
   if (y === 0n) {
-    return Either.left(new DivisionByZero("divideInteger"))
+    return Result.fail(new DivisionByZero("divideInteger"))
   }
 
   // correctly truncate
-  return Either.right(x / y - (x % y != 0n && x < 0n != y < 0n ? 1n : 0n))
+  return Result.succeed(x / y - (x % y != 0n && x < 0n != y < 0n ? 1n : 0n))
 }
 
 export const divideIntegerV3: Builtin = {
@@ -185,9 +186,9 @@ export const quotientIntegerV1: Builtin = {
   cpuModel: Cost.ConstantBelowDiag(121)(Cost.Linear(122, 123)(Cost.Prod)),
   memModel: Cost.AtLeast(125)(Cost.Diff),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.flatMap(([a, b]) => evalQuotient(a, b)),
-      Either.map((value) => ({ _tag: "Const", value }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.flatMap(([a, b]) => evalQuotient(a, b)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
   }
 }
@@ -195,12 +196,12 @@ export const quotientIntegerV1: Builtin = {
 export function evalQuotient(
   x: bigint,
   y: bigint
-): Either.Either<bigint, DivisionByZero> {
+): Result.Result<bigint, DivisionByZero> {
   if (y === 0n) {
-    return Either.left(new DivisionByZero("quotientInteger"))
+    return Result.fail(new DivisionByZero("quotientInteger"))
   }
 
-  return Either.right(x / y)
+  return Result.succeed(x / y)
 }
 
 export const quotientIntegerV3: Builtin = {
@@ -227,9 +228,9 @@ export const remainderIntegerV1: Builtin = {
   cpuModel: Cost.ConstantBelowDiag(127)(Cost.Linear(128, 129)(Cost.Prod)),
   memModel: Cost.AtLeast(131)(Cost.Diff),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.flatMap(([a, b]) => evalRemainder(a, b)),
-      Either.map((value) => ({ _tag: "Const", value }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.flatMap(([a, b]) => evalRemainder(a, b)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
   }
 }
@@ -237,12 +238,12 @@ export const remainderIntegerV1: Builtin = {
 export function evalRemainder(
   x: bigint,
   y: bigint
-): Either.Either<bigint, DivisionByZero> {
+): Result.Result<bigint, DivisionByZero> {
   if (y === 0n) {
-    return Either.left(new DivisionByZero("remainderInteger"))
+    return Result.fail(new DivisionByZero("remainderInteger"))
   }
 
-  return Either.right(x % y)
+  return Result.succeed(x % y)
 }
 
 export const remainderIntegerV3: Builtin = {
@@ -269,9 +270,9 @@ export const modIntegerV1: Builtin = {
   cpuModel: Cost.ConstantBelowDiag(109)(Cost.Linear(110, 111)(Cost.Prod)),
   memModel: Cost.AtLeast(113)(Cost.Diff),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.flatMap(([a, b]) => evalMod(a, b)),
-      Either.map((value) => ({ _tag: "Const", value }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.flatMap(([a, b]) => evalMod(a, b)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
   }
 }
@@ -279,19 +280,19 @@ export const modIntegerV1: Builtin = {
 export function evalMod(
   x: bigint,
   y: bigint
-): Either.Either<bigint, DivisionByZero> {
+): Result.Result<bigint, DivisionByZero> {
   if (y === 0n) {
-    return Either.left(new DivisionByZero("modInteger"))
+    return Result.fail(new DivisionByZero("modInteger"))
   }
 
   const m = x % y
 
   if (y > 0 && m < 0) {
-    return Either.right(m + y)
+    return Result.succeed(m + y)
   } else if (y < 0 && m > 0) {
-    return Either.right(m + y)
+    return Result.succeed(m + y)
   } else {
-    return Either.right(m)
+    return Result.succeed(m)
   }
 }
 
@@ -319,8 +320,8 @@ export const equalsIntegerV1: Builtin = {
   cpuModel: Cost.Linear(66, 67)(Cost.Min),
   memModel: Cost.Constant(68),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a === b }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a === b }))
     )
   }
 }
@@ -338,8 +339,8 @@ export const lessThanIntegerV1: Builtin = {
   cpuModel: Cost.Linear(94, 95)(Cost.Min),
   memModel: Cost.Constant(96),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a < b }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a < b }))
     )
   }
 }
@@ -357,8 +358,8 @@ export const lessThanEqualsIntegerV1: Builtin = {
   cpuModel: Cost.Linear(91, 92)(Cost.Min),
   memModel: Cost.Constant(93),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a <= b }))
+    return Result.all([expectInteger(a, 0), expectInteger(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a <= b }))
     )
   }
 }
@@ -376,8 +377,8 @@ export const appendByteStringV1: Builtin = {
   cpuModel: Cost.Linear(4, 5)(Cost.Sum),
   memModel: Cost.Linear(6, 7)(Cost.Sum),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: Bytes.concat(a, b) }))
+    return Result.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: Bytes.concat(a, b) }))
     )
   }
 }
@@ -389,8 +390,8 @@ export const consByteStringV1: Builtin = {
   cpuModel: Cost.Linear(39, 40)(Cost.Second),
   memModel: Cost.Linear(41, 42)(Cost.Sum),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectInteger(a, 0), expectBytes(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    return Result.all([expectInteger(a, 0), expectBytes(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: Bytes.concat([Number(a % 256n)], b)
       }))
@@ -405,12 +406,12 @@ export const sliceByteStringV1: Builtin = {
   cpuModel: Cost.Linear(139, 140)(Cost.Third),
   memModel: Cost.Linear(141, 142)(Cost.Third),
   call: ([a, b, c]: CekValue[]) => {
-    return Either.all([
+    return Result.all([
       expectInteger(a, 0),
       expectInteger(b, 1),
       expectBytes(c, 2)
     ]).pipe(
-      Either.map(([a, b, bytes]) => {
+      Result.map(([a, b, bytes]) => {
         const start = Math.max(Number(a), 0)
         const end = Math.min(start + Number(b) - 1, bytes.length - 1)
         const value =
@@ -442,7 +443,7 @@ export const lengthOfByteStringV1: Builtin = {
   memModel: Cost.Constant(84),
   call: ([a]: CekValue[]) => {
     return expectBytes(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: BigInt(a.length) }))
+      Result.map((a) => ({ _tag: "Const", value: BigInt(a.length) }))
     )
   }
 }
@@ -460,13 +461,13 @@ export const indexByteStringV1: Builtin = {
   cpuModel: Cost.Constant(81),
   memModel: Cost.Constant(82),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectBytes(a, 0), expectInteger(b, 1)]).pipe(
-      Either.flatMap(([bytes, b]) => {
+    return Result.all([expectBytes(a, 0), expectInteger(b, 1)]).pipe(
+      Result.flatMap(([bytes, b]) => {
         const i = Number(b)
 
         return i < 0 || i >= bytes.length
-          ? Either.left(new OutOfRange(bytes.length, i))
-          : Either.right({ _tag: "Const", value: BigInt(bytes[i]) })
+          ? Result.fail(new OutOfRange(bytes.length, i))
+          : Result.succeed({ _tag: "Const", value: BigInt(bytes[i]) })
       })
     )
   }
@@ -485,8 +486,8 @@ export const equalsByteStringV1: Builtin = {
   cpuModel: Cost.ConstantOffDiag(59)(Cost.Linear(60, 61)(Cost.First)),
   memModel: Cost.Constant(62),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: Bytes.equals(a, b) }))
+    return Result.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: Bytes.equals(a, b) }))
     )
   }
 }
@@ -504,8 +505,8 @@ export const lessThanByteStringV1: Builtin = {
   cpuModel: Cost.Linear(85, 86)(Cost.Min),
   memModel: Cost.Constant(87),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    return Result.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: Bytes.compare(a, b) == -1
       }))
@@ -526,8 +527,8 @@ export const lessThanEqualsByteStringV1: Builtin = {
   cpuModel: Cost.Linear(88, 89)(Cost.Min),
   memModel: Cost.Constant(90),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    return Result.all([expectBytes(a, 0), expectBytes(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: Bytes.compare(a, b) <= 0
       }))
@@ -549,7 +550,7 @@ export const sha2_256V1: Builtin = {
   memModel: Cost.Constant(135),
   call: ([a]: CekValue[]) => {
     return expectBytes(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: Crypto.Sha2_256.hashSync(a) }))
+      Result.map((a) => ({ _tag: "Const", value: Crypto.Sha2_256.hashSync(a) }))
     )
   }
 }
@@ -574,7 +575,7 @@ export const sha3_256V1: Builtin = {
   memModel: Cost.Constant(138),
   call: ([a]: CekValue[]) => {
     return expectBytes(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: Crypto.Sha3_256.hashSync(a) }))
+      Result.map((a) => ({ _tag: "Const", value: Crypto.Sha3_256.hashSync(a) }))
     )
   }
 }
@@ -599,7 +600,7 @@ export const blake2b_256V1: Builtin = {
   memModel: Cost.Constant(16),
   call: ([a]: CekValue[]) => {
     return expectBytes(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: Crypto.Blake2b.hashSync(a) }))
+      Result.map((a) => ({ _tag: "Const", value: Crypto.Blake2b.hashSync(a) }))
     )
   }
 }
@@ -612,7 +613,7 @@ export const keccak_256V3: Builtin = {
   memModel: Cost.Constant(237),
   call: ([a]) =>
     expectBytes(a, 0).pipe(
-      Either.map((a) => ({
+      Result.map((a) => ({
         _tag: "Const",
         value: Crypto.Keccak.hashSync(a)
       }))
@@ -627,7 +628,7 @@ export const blake2b_224V3: Builtin = {
   memModel: Cost.Constant(240),
   call: ([a]) =>
     expectBytes(a, 0).pipe(
-      Either.map((a) => ({
+      Result.map((a) => ({
         _tag: "Const",
         value: Crypto.Blake2b.hashSync(a, 28)
       }))
@@ -641,14 +642,14 @@ export const verifyEd25519SignatureV1: Builtin = {
   cpuModel: Cost.Linear(163, 164)(Cost.Third),
   memModel: Cost.Constant(165),
   call: ([pk, message, signature]: CekValue[]) => {
-    return Either.all([
+    return Result.all([
       expectBytes(pk, 0),
       expectBytes(message, 1),
       expectBytes(signature, 2)
     ]).pipe(
-      Either.flatMap(([pk, message, signature]) => {
+      Result.flatMap(([pk, message, signature]) => {
         if (pk.length != 32) {
-          return Either.left(
+          return Result.fail(
             new InvalidLength(
               "verifyEd25519Signature",
               "publicKey",
@@ -659,7 +660,7 @@ export const verifyEd25519SignatureV1: Builtin = {
         }
 
         if (signature.length != 64) {
-          return Either.left(
+          return Result.fail(
             new InvalidLength(
               "verifyEd25519Signature",
               "signature",
@@ -669,9 +670,9 @@ export const verifyEd25519SignatureV1: Builtin = {
           )
         }
 
-        return Either.right({
+        return Result.succeed({
           _tag: "Const",
-          value: Either.getOrThrow(
+          value: Result.getOrThrow(
             Crypto.Ed25519.verify(signature, message, pk)
           )
         })
@@ -699,8 +700,8 @@ export const appendStringV1: Builtin = {
   cpuModel: Cost.Linear(8, 9)(Cost.Sum),
   memModel: Cost.Linear(10, 11)(Cost.Sum),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectString(a, 0), expectString(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a + b }))
+    return Result.all([expectString(a, 0), expectString(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a + b }))
     )
   }
 }
@@ -712,8 +713,8 @@ export const equalsStringV1: Builtin = {
   cpuModel: Cost.ConstantOffDiag(69)(Cost.Linear(70, 71)(Cost.First)),
   memModel: Cost.Constant(72),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectString(a, 0), expectString(b, 1)]).pipe(
-      Either.map(([a, b]) => ({ _tag: "Const", value: a === b }))
+    return Result.all([expectString(a, 0), expectString(b, 1)]).pipe(
+      Result.map(([a, b]) => ({ _tag: "Const", value: a === b }))
     )
   }
 }
@@ -732,7 +733,7 @@ export const encodeUtf8V1: Builtin = {
   memModel: Cost.Linear(57, 58)(Cost.First),
   call: ([a]: CekValue[]) => {
     return expectString(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: Utf8.encode(a) }))
+      Result.map((a) => ({ _tag: "Const", value: Utf8.encode(a) }))
     )
   }
 }
@@ -751,8 +752,8 @@ export const decodeUtf8V1: Builtin = {
   memModel: Cost.Linear(47, 48)(Cost.First),
   call: ([a]: CekValue[]) => {
     return expectBytes(a, 0).pipe(
-      Either.flatMap((a) => Utf8.decode(a)),
-      Either.map((s) => ({ _tag: "Const", value: s }))
+      Result.flatMap((a) => Utf8.decode(a)),
+      Result.map((s) => ({ _tag: "Const", value: s }))
     )
   }
 }
@@ -772,7 +773,7 @@ export const ifThenElseV1: Builtin = {
       throw new Error("b is undefined in ifThenElse()")
     }
 
-    return expectBool(cond, 0).pipe(Either.map((cond) => (cond ? a : b)))
+    return expectBool(cond, 0).pipe(Result.map((cond) => (cond ? a : b)))
   }
 }
 
@@ -793,7 +794,7 @@ export const chooseUnitV1: Builtin = {
       throw new Error("b is undefined in chooseUnit()")
     }
 
-    return expectUnit(a, 0).pipe(Either.map(() => b))
+    return expectUnit(a, 0).pipe(Result.map(() => b))
   }
 }
 
@@ -809,7 +810,7 @@ export const traceV1: Builtin = {
     }
 
     return expectString(message, 0).pipe(
-      Either.map((message) => {
+      Result.map((message) => {
         ctx.print(message)
         return after
       })
@@ -837,7 +838,7 @@ export const fstPairV1: Builtin = {
   memModel: Cost.Constant(74),
   call: ([a]: CekValue[]) => {
     return expectPair(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: a.first }))
+      Result.map((a) => ({ _tag: "Const", value: a.first }))
     )
   }
 }
@@ -856,7 +857,7 @@ export const sndPairV1: Builtin = {
   memModel: Cost.Constant(144),
   call: ([a]: CekValue[]) => {
     return expectPair(a, 0).pipe(
-      Either.map((a) => ({ _tag: "Const", value: a.second }))
+      Result.map((a) => ({ _tag: "Const", value: a.second }))
     )
   }
 }
@@ -889,7 +890,7 @@ export const chooseListV1: Builtin = {
     }
 
     return expectList(lst, 0).pipe(
-      Either.map((lst) => (lst.items.length == 0 ? a : b))
+      Result.map((lst) => (lst.items.length == 0 ? a : b))
     )
   }
 }
@@ -901,17 +902,17 @@ export const mkConsV1: Builtin = {
   cpuModel: Cost.Constant(101),
   memModel: Cost.Constant(102),
   call: ([item, list]: CekValue[]) => {
-    return Either.all([expectConst(item, 1), expectList(list, 0)]).pipe(
-      Either.flatMap(([item, list]) =>
+    return Result.all([expectConst(item, 1), expectList(list, 0)]).pipe(
+      Result.flatMap(([item, list]) =>
         Value.toType(item) != list.itemType
-          ? Either.left(
+          ? Result.fail(
               new WrongArgType(
                 1,
                 Value.describeType(list.itemType),
                 Value.describeType(item)
               )
             )
-          : Either.right({
+          : Result.succeed({
               _tag: "Const",
               value: {
                 itemType: list.itemType,
@@ -937,10 +938,10 @@ export const headListV1: Builtin = {
   memModel: Cost.Constant(76),
   call: ([l]: CekValue[]) => {
     return expectList(l, 0).pipe(
-      Either.flatMap((l) =>
+      Result.flatMap((l) =>
         l.items.length == 0
-          ? Either.left(new OutOfRange(0, 0))
-          : Either.right({ _tag: "Const", value: l.items[0] })
+          ? Result.fail(new OutOfRange(0, 0))
+          : Result.succeed({ _tag: "Const", value: l.items[0] })
       )
     )
   }
@@ -960,10 +961,10 @@ export const tailListV1: Builtin = {
   memModel: Cost.Constant(150),
   call: ([l]: CekValue[]) => {
     return expectList(l, 0).pipe(
-      Either.flatMap((l) =>
+      Result.flatMap((l) =>
         l.items.length == 0
-          ? Either.left(new OutOfRange(0, 0))
-          : Either.right({
+          ? Result.fail(new OutOfRange(0, 0))
+          : Result.succeed({
               _tag: "Const",
               value: {
                 itemType: l.itemType,
@@ -995,7 +996,7 @@ export const nullListV1: Builtin = {
   memModel: Cost.Constant(120),
   call: ([l]: CekValue[]) => {
     return expectList(l, 0).pipe(
-      Either.map((l) => ({ _tag: "Const", value: l.items.length == 0 }))
+      Result.map((l) => ({ _tag: "Const", value: l.items.length == 0 }))
     )
   }
 }
@@ -1041,7 +1042,7 @@ export const chooseDataV1: Builtin = {
     }
 
     return expectData(cond, 0).pipe(
-      Either.map((cond) => {
+      Result.map((cond) => {
         if ("fields" in cond.data) {
           return constrCase
         } else if ("map" in cond.data) {
@@ -1070,8 +1071,8 @@ export const constrDataV1: Builtin = {
   cpuModel: Cost.Constant(43),
   memModel: Cost.Constant(44),
   call: ([tag, fields]: CekValue[]) => {
-    return Either.all([expectInteger(tag, 0), expectDataList(fields, 1)]).pipe(
-      Either.map(([tag, fields]) => ({
+    return Result.all([expectInteger(tag, 0), expectDataList(fields, 1)]).pipe(
+      Result.map(([tag, fields]) => ({
         _tag: "Const",
         value: {
           data: {
@@ -1098,7 +1099,7 @@ export const mapDataV1: Builtin = {
   memModel: Cost.Constant(100),
   call: ([pairs]: CekValue[]) => {
     return expectDataPairList(pairs, 0).pipe(
-      Either.map((pairs) => ({
+      Result.map((pairs) => ({
         _tag: "Const",
         value: {
           data: {
@@ -1142,7 +1143,7 @@ export const listDataV1: Builtin = {
   memModel: Cost.Constant(98),
   call: ([list]: CekValue[]) => {
     return expectDataList(list, 0).pipe(
-      Either.map((list) => ({
+      Result.map((list) => ({
         _tag: "Const",
         value: {
           data: {
@@ -1174,7 +1175,7 @@ export const iDataV1: Builtin = {
   memModel: Cost.Constant(78),
   call: ([x]: CekValue[]) => {
     return expectInteger(x, 0).pipe(
-      Either.map((x) => ({ _tag: "Const", value: { data: { int: x } } }))
+      Result.map((x) => ({ _tag: "Const", value: { data: { int: x } } }))
     )
   }
 }
@@ -1193,7 +1194,7 @@ export const bDataV1: Builtin = {
   memModel: Cost.Constant(13),
   call: ([b]: CekValue[]) => {
     return expectBytes(b, 0).pipe(
-      Either.map((b) => ({ _tag: "Const", value: { data: { bytes: b } } }))
+      Result.map((b) => ({ _tag: "Const", value: { data: { bytes: b } } }))
     )
   }
 }
@@ -1206,9 +1207,9 @@ export const unConstrDataV1: Builtin = {
   memModel: Cost.Constant(156),
   call: ([data]: CekValue[]) => {
     return expectData(data, 0).pipe(
-      Either.flatMap((data) =>
+      Result.flatMap((data) =>
         "fields" in data.data
-          ? Either.right({
+          ? Result.succeed({
               _tag: "Const",
               value: {
                 first: BigInt(data.data.constructor),
@@ -1218,7 +1219,7 @@ export const unConstrDataV1: Builtin = {
                 } satisfies Value.Value
               } satisfies Value.Value
             })
-          : Either.left(
+          : Result.fail(
               new WrongArgType(
                 0,
                 "constr data",
@@ -1250,9 +1251,9 @@ export const unMapDataV1: Builtin = {
   memModel: Cost.Constant(162),
   call: ([data]: CekValue[]) => {
     return expectData(data, 0).pipe(
-      Either.flatMap((data) =>
+      Result.flatMap((data) =>
         "map" in data.data
-          ? Either.right({
+          ? Result.succeed({
               _tag: "Const",
               value: {
                 itemType: Type.Data,
@@ -1262,7 +1263,7 @@ export const unMapDataV1: Builtin = {
                 }))
               } satisfies Value.Value
             })
-          : Either.left(
+          : Result.fail(
               new WrongArgType(0, "map data", Value.describeType(data))
             )
       )
@@ -1290,16 +1291,16 @@ export const unListDataV1: Builtin = {
   memModel: Cost.Constant(160),
   call: ([data]: CekValue[]) => {
     return expectData(data, 0).pipe(
-      Either.flatMap((data) =>
+      Result.flatMap((data) =>
         "list" in data.data
-          ? Either.right({
+          ? Result.succeed({
               _tag: "Const",
               value: {
                 itemType: Type.Data,
                 items: data.data.list.map((d) => ({ data: d }))
               } satisfies Value.Value
             })
-          : Either.left(
+          : Result.fail(
               new WrongArgType(0, "list data", Value.describeType(data))
             )
       )
@@ -1327,10 +1328,10 @@ export const unIDataV1: Builtin = {
   memModel: Cost.Constant(158),
   call: ([data]: CekValue[]) => {
     return expectData(data, 0).pipe(
-      Either.flatMap((data) =>
+      Result.flatMap((data) =>
         "int" in data.data
-          ? Either.right({ _tag: "Const", value: data.data.int })
-          : Either.left(
+          ? Result.succeed({ _tag: "Const", value: data.data.int })
+          : Result.fail(
               new WrongArgType(0, "int data", Value.describeType(data))
             )
       )
@@ -1358,10 +1359,10 @@ export const unBDataV1: Builtin = {
   memModel: Cost.Constant(154),
   call: ([data]: CekValue[]) => {
     return expectData(data, 0).pipe(
-      Either.flatMap((data) =>
+      Result.flatMap((data) =>
         "bytes" in data.data
-          ? Either.right({ _tag: "Const", value: data.data.bytes })
-          : Either.left(
+          ? Result.succeed({ _tag: "Const", value: data.data.bytes })
+          : Result.fail(
               new WrongArgType(0, "byte data", Value.describeType(data))
             )
       )
@@ -1388,8 +1389,8 @@ export const equalsDataV1: Builtin = {
   cpuModel: Cost.Linear(63, 64)(Cost.Min),
   memModel: Cost.Constant(65),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectData(a, 0), expectData(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    return Result.all([expectData(a, 0), expectData(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: dataToString(a.data) == dataToString(b.data)
       }))
@@ -1410,8 +1411,8 @@ export const mkPairDataV1: Builtin = {
   cpuModel: Cost.Constant(107),
   memModel: Cost.Constant(108),
   call: ([a, b]: CekValue[]) => {
-    return Either.all([expectData(a, 0), expectData(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    return Result.all([expectData(a, 0), expectData(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: {
           first: a,
@@ -1436,7 +1437,7 @@ export const mkNilDataV1: Builtin = {
   memModel: Cost.Constant(104),
   call: ([unit]: CekValue[]) => {
     return expectUnit(unit, 0, "null").pipe(
-      Either.map(() => ({
+      Result.map(() => ({
         _tag: "Const",
         value: {
           itemType: Type.Data,
@@ -1461,7 +1462,7 @@ export const mkNilPairDataV1: Builtin = {
   memModel: Cost.Constant(106),
   call: ([unit]: CekValue[]) => {
     return expectUnit(unit, 0, "null").pipe(
-      Either.map(() => ({
+      Result.map(() => ({
         _tag: "Const",
         value: {
           itemType: Type.DataPair,
@@ -1486,7 +1487,7 @@ export const serialiseDataV2: Builtin = {
   memModel: Cost.Linear(135, 136)(Cost.First),
   call: ([data]: CekValue[]) => {
     return expectData(data, 0).pipe(
-      Either.map((data) => ({
+      Result.map((data) => ({
         _tag: "Const",
         value: Bytes.toUint8Array(encodeData(data.data))
       }))
@@ -1537,25 +1538,25 @@ export const verifySchnorrSecp256k1SignatureV3: Builtin = {
 function expectConst(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.Value, WrongArgType> {
+): Result.Result<Value.Value, WrongArgType> {
   if (arg === undefined) {
-    return Either.left(new WrongArgType(index, "Const", "undefined"))
+    return Result.fail(new WrongArgType(index, "Const", "undefined"))
   } else if (arg._tag != "Const") {
-    return Either.left(new WrongArgType(index, "Const", arg._tag))
+    return Result.fail(new WrongArgType(index, "Const", arg._tag))
   } else {
-    return Either.right(arg.value)
+    return Result.succeed(arg.value)
   }
 }
 
 function expectG1(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Crypto.Bls12_381.G1, WrongArgType> {
+): Result.Result<Crypto.Bls12_381.G1, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       typeof value == "object" && value != null && "g1Element" in value
-        ? Either.right(Value.tupleToG1(value.g1Element))
-        : Either.left(
+        ? Result.succeed(Value.tupleToG1(value.g1Element))
+        : Result.fail(
             new WrongArgType(
               index,
               "bls12_381_G1_element",
@@ -1569,12 +1570,12 @@ function expectG1(
 function expectG2(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Crypto.Bls12_381.G2, WrongArgType> {
+): Result.Result<Crypto.Bls12_381.G2, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       typeof value == "object" && value != null && "g2Element" in value
-        ? Either.right(Value.tupleToG2(value.g2Element))
-        : Either.left(
+        ? Result.succeed(Value.tupleToG2(value.g2Element))
+        : Result.fail(
             new WrongArgType(
               index,
               "bls12_381_G2_element",
@@ -1588,11 +1589,11 @@ function expectG2(
 function expectMlResult(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Crypto.Bls12_381.Fp12, WrongArgType> {
+): Result.Result<Crypto.Bls12_381.Fp12, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       typeof value == "object" && value != null && "mlResult" in value
-        ? Either.right([
+        ? Result.succeed([
             [
               [value.mlResult[0][0][0], value.mlResult[0][0][1]],
               [value.mlResult[0][1][0], value.mlResult[0][1][1]],
@@ -1604,7 +1605,7 @@ function expectMlResult(
               [value.mlResult[1][2][0], value.mlResult[1][2][1]]
             ]
           ])
-        : Either.left(
+        : Result.fail(
             new WrongArgType(
               index,
               "bls12_381_mlresult",
@@ -1618,12 +1619,12 @@ function expectMlResult(
 function expectBytes(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Uint8Array, WrongArgType> {
+): Result.Result<Uint8Array, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       value instanceof Uint8Array
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "bytes", Value.describeType(value))
           )
     )
@@ -1633,12 +1634,12 @@ function expectBytes(
 function expectInteger(
   arg: CekValue | undefined,
   index: number
-): Either.Either<bigint, WrongArgType> {
+): Result.Result<bigint, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       typeof value == "bigint"
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "integer", Value.describeType(value))
           )
     )
@@ -1648,12 +1649,12 @@ function expectInteger(
 function expectBool(
   arg: CekValue | undefined,
   index: number
-): Either.Either<boolean, WrongArgType> {
+): Result.Result<boolean, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       typeof value == "boolean"
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "bool", Value.describeType(value))
           )
     )
@@ -1663,12 +1664,12 @@ function expectBool(
 function expectString(
   arg: CekValue | undefined,
   index: number
-): Either.Either<string, WrongArgType> {
+): Result.Result<string, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       typeof value == "string"
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "string", Value.describeType(value))
           )
     )
@@ -1679,12 +1680,12 @@ function expectUnit(
   arg: CekValue | undefined,
   index: number,
   expected = "unit"
-): Either.Either<null, WrongArgType> {
+): Result.Result<null, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       value === null
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, expected, Value.describeType(value))
           )
     )
@@ -1694,12 +1695,12 @@ function expectUnit(
 function expectData(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.Data, WrongArgType> {
+): Result.Result<Value.Data, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       Value.isData(value)
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "data", Value.describeType(value))
           )
     )
@@ -1709,12 +1710,12 @@ function expectData(
 function expectPair(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.Pair, WrongArgType> {
+): Result.Result<Value.Pair, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       Value.isPair(value)
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "pair", Value.describeType(value))
           )
     )
@@ -1725,12 +1726,12 @@ function expectList(
   arg: CekValue | undefined,
   index: number,
   expected = "list"
-): Either.Either<Value.List, WrongArgType> {
+): Result.Result<Value.List, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       Value.isList(value)
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, expected, Value.describeType(value))
           )
     )
@@ -1740,12 +1741,12 @@ function expectList(
 function expectArray(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.Array, WrongArgType> {
+): Result.Result<Value.Array, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       Value.isArray(value)
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "array", Value.describeType(value))
           )
     )
@@ -1755,12 +1756,12 @@ function expectArray(
 function expectAssetValue(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.AssetValue, WrongArgType> {
+): Result.Result<Value.AssetValue, WrongArgType> {
   return expectConst(arg, index).pipe(
-    Either.flatMap((value) =>
+    Result.flatMap((value) =>
       Value.isAssetValue(value)
-        ? Either.right(value)
-        : Either.left(
+        ? Result.succeed(value)
+        : Result.fail(
             new WrongArgType(index, "value", Value.describeType(value))
           )
     )
@@ -1775,9 +1776,7 @@ function sizedConst(
 }
 
 function defaultArgSizes(args: readonly CekValue[]): number[] {
-  return args.map((arg) =>
-    sizedConst(arg, (value) => Value.memSize(value))
-  )
+  return args.map((arg) => sizedConst(arg, (value) => Value.memSize(value)))
 }
 
 function withArgSize(
@@ -1793,15 +1792,15 @@ function withArgSize(
 function expectIntegerList(
   arg: CekValue | undefined,
   index: number
-): Either.Either<readonly bigint[], WrongArgType> {
+): Result.Result<readonly bigint[], WrongArgType> {
   return expectList(arg, index, "integer list").pipe(
-    Either.flatMap((list) =>
+    Result.flatMap((list) =>
       list.itemType == Type.Int
-        ? Either.all(
+        ? Result.all(
             list.items.map((value) =>
               typeof value == "bigint"
-                ? Either.right(value)
-                : Either.left(
+                ? Result.succeed(value)
+                : Result.fail(
                     new WrongArgType(
                       index,
                       "integer list",
@@ -1810,7 +1809,7 @@ function expectIntegerList(
                   )
             )
           )
-        : Either.left(
+        : Result.fail(
             new WrongArgType(index, "integer list", Value.describeType(list))
           )
     )
@@ -1820,15 +1819,15 @@ function expectIntegerList(
 function expectG1List(
   arg: CekValue | undefined,
   index: number
-): Either.Either<readonly Crypto.Bls12_381.G1[], WrongArgType> {
+): Result.Result<readonly Crypto.Bls12_381.G1[], WrongArgType> {
   return expectList(arg, index, "bls12_381_G1_element list").pipe(
-    Either.flatMap((list) =>
+    Result.flatMap((list) =>
       list.itemType == Type.Bls12_381_G1Element
-        ? Either.all(
+        ? Result.all(
             list.items.map((value) =>
               typeof value == "object" && value != null && "g1Element" in value
-                ? Either.right(Value.tupleToG1(value.g1Element))
-                : Either.left(
+                ? Result.succeed(Value.tupleToG1(value.g1Element))
+                : Result.fail(
                     new WrongArgType(
                       index,
                       "bls12_381_G1_element list",
@@ -1837,7 +1836,7 @@ function expectG1List(
                   )
             )
           )
-        : Either.left(
+        : Result.fail(
             new WrongArgType(
               index,
               "bls12_381_G1_element list",
@@ -1851,15 +1850,15 @@ function expectG1List(
 function expectG2List(
   arg: CekValue | undefined,
   index: number
-): Either.Either<readonly Crypto.Bls12_381.G2[], WrongArgType> {
+): Result.Result<readonly Crypto.Bls12_381.G2[], WrongArgType> {
   return expectList(arg, index, "bls12_381_G2_element list").pipe(
-    Either.flatMap((list) =>
+    Result.flatMap((list) =>
       list.itemType == Type.Bls12_381_G2Element
-        ? Either.all(
+        ? Result.all(
             list.items.map((value) =>
               typeof value == "object" && value != null && "g2Element" in value
-                ? Either.right(Value.tupleToG2(value.g2Element))
-                : Either.left(
+                ? Result.succeed(Value.tupleToG2(value.g2Element))
+                : Result.fail(
                     new WrongArgType(
                       index,
                       "bls12_381_G2_element list",
@@ -1868,7 +1867,7 @@ function expectG2List(
                   )
             )
           )
-        : Either.left(
+        : Result.fail(
             new WrongArgType(
               index,
               "bls12_381_G2_element list",
@@ -1882,12 +1881,12 @@ function expectG2List(
 function expectDataList(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.List, WrongArgType> {
+): Result.Result<Value.List, WrongArgType> {
   return expectList(arg, index, "data list").pipe(
-    Either.flatMap((list) =>
+    Result.flatMap((list) =>
       list.itemType == Type.Data
-        ? Either.right(list)
-        : Either.left(
+        ? Result.succeed(list)
+        : Result.fail(
             new WrongArgType(index, "data list", Value.describeType(list))
           )
     )
@@ -1897,19 +1896,19 @@ function expectDataList(
 function expectDataPairList(
   arg: CekValue | undefined,
   index: number
-): Either.Either<Value.List, WrongArgType> {
+): Result.Result<Value.List, WrongArgType> {
   return expectList(arg, index, "data pair list").pipe(
-    Either.flatMap((list) =>
+    Result.flatMap((list) =>
       list.itemType == Type.DataPair
-        ? Either.right(list)
-        : Either.left(
+        ? Result.succeed(list)
+        : Result.fail(
             new WrongArgType(index, "data pair list", Value.describeType(list))
           )
     )
   )
 }
 
-function cryptoFailure(message: string): Encoding.DecodeException {
+function cryptoFailure(message: string): EncodingError.EncodingError {
   return Bytes.DecodeException([], message)
 }
 
@@ -1924,16 +1923,16 @@ function expectBls12_381Scalar(
   arg: CekValue | undefined,
   index: number,
   groupName: string
-): Either.Either<bigint, WrongArgType | Encoding.DecodeException> {
+): Result.Result<bigint, WrongArgType | EncodingError.EncodingError> {
   return expectInteger(arg, index).pipe(
-    Either.flatMap((s) =>
+    Result.flatMap((s) =>
       bls12_381ScalarOutOfBounds(s)
-        ? Either.left(
+        ? Result.fail(
             cryptoFailure(
               `Scalar exceeds 512-byte bound for ${groupName}.scalarMul`
             )
           )
-        : Either.right(s)
+        : Result.succeed(s)
     )
   )
 }
@@ -1942,16 +1941,19 @@ function expectBls12_381Scalars(
   arg: CekValue | undefined,
   index: number,
   groupName: string
-): Either.Either<readonly bigint[], WrongArgType | Encoding.DecodeException> {
+): Result.Result<
+  readonly bigint[],
+  WrongArgType | EncodingError.EncodingError
+> {
   return expectIntegerList(arg, index).pipe(
-    Either.flatMap((scalars) =>
+    Result.flatMap((scalars) =>
       scalars.some(bls12_381ScalarOutOfBounds)
-        ? Either.left(
+        ? Result.fail(
             cryptoFailure(
               `Scalar exceeds 512-byte bound for ${groupName}.multiScalarMul`
             )
           )
-        : Either.right(scalars)
+        : Result.succeed(scalars)
     )
   )
 }
@@ -1959,24 +1961,26 @@ function expectBls12_381Scalars(
 function expectBls12_381HashArgs(
   msg: CekValue | undefined,
   dst: CekValue | undefined
-): Either.Either<
+): Result.Result<
   [Uint8Array, Uint8Array],
-  WrongArgType | Encoding.DecodeException
+  WrongArgType | EncodingError.EncodingError
 > {
-  return Either.all([expectBytes(msg, 0), expectBytes(dst, 1)]).pipe(
-    Either.flatMap(([msg, dst]) =>
+  return Result.all([expectBytes(msg, 0), expectBytes(dst, 1)]).pipe(
+    Result.flatMap(([msg, dst]) =>
       dst.length > 255
-        ? Either.left(cryptoFailure("DSTs can be at most 255 bytes long"))
-        : Either.right([msg, dst])
+        ? Result.fail(cryptoFailure("DSTs can be at most 255 bytes long"))
+        : Result.succeed([msg, dst])
     )
   )
 }
 
-function tryCrypto<T>(fn: () => T): Either.Either<T, Encoding.DecodeException> {
+function tryCrypto<T>(
+  fn: () => T
+): Result.Result<T, EncodingError.EncodingError> {
   try {
-    return Either.right(fn())
+    return Result.succeed(fn())
   } catch (e) {
-    return Either.left(
+    return Result.fail(
       cryptoFailure(e instanceof Error ? e.message : String(e))
     )
   }
@@ -2006,8 +2010,8 @@ export const bls12_381_G1_addV3: Builtin = {
   cpuModel: Cost.Constant(197),
   memModel: Cost.Constant(198),
   call: ([a, b]) =>
-    Either.all([expectG1(a, 0), expectG1(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    Result.all([expectG1(a, 0), expectG1(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: { g1Element: Value.g1ToTuple(Crypto.Bls12_381.g1Add(a, b)) }
       }))
@@ -2022,7 +2026,7 @@ export const bls12_381_G1_negV3: Builtin = {
   memModel: Cost.Constant(207),
   call: ([a]) =>
     expectG1(a, 0).pipe(
-      Either.map((a) => ({
+      Result.map((a) => ({
         _tag: "Const",
         value: { g1Element: Value.g1ToTuple(Crypto.Bls12_381.g1Neg(a)) }
       }))
@@ -2036,8 +2040,8 @@ export const bls12_381_G1_scalarMulV3: Builtin = {
   cpuModel: Cost.Linear(208, 209)(Cost.First),
   memModel: Cost.Constant(210),
   call: ([s, p]) =>
-    Either.all([expectBls12_381Scalar(s, 0, "G1"), expectG1(p, 1)]).pipe(
-      Either.map(([s, p]) => ({
+    Result.all([expectBls12_381Scalar(s, 0, "G1"), expectG1(p, 1)]).pipe(
+      Result.map(([s, p]) => ({
         _tag: "Const",
         value: {
           g1Element: Value.g1ToTuple(Crypto.Bls12_381.g1ScalarMul(s, p))
@@ -2053,11 +2057,11 @@ export const bls12_381_G1_multiScalarMulV3: Builtin = {
   cpuModel: Cost.Linear(313, 314)(Cost.Min),
   memModel: Cost.Constant(315),
   call: ([scalars, points]) =>
-    Either.all([
+    Result.all([
       expectBls12_381Scalars(scalars, 0, "G1"),
       expectG1List(points, 1)
     ]).pipe(
-      Either.map(([scalars, points]) => ({
+      Result.map(([scalars, points]) => ({
         _tag: "Const",
         value: {
           g1Element: Value.g1ToTuple(
@@ -2081,8 +2085,8 @@ export const bls12_381_G1_equalV3: Builtin = {
   cpuModel: Cost.Constant(201),
   memModel: Cost.Constant(202),
   call: ([a, b]) =>
-    Either.all([expectG1(a, 0), expectG1(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    Result.all([expectG1(a, 0), expectG1(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: Crypto.Bls12_381.g1Equals(a, b)
       }))
@@ -2097,9 +2101,9 @@ export const bls12_381_G1_hashToGroupV3: Builtin = {
   memModel: Cost.Constant(205),
   call: ([msg, dst]) =>
     expectBls12_381HashArgs(msg, dst).pipe(
-      Either.flatMap(([msg, dst]) =>
+      Result.flatMap(([msg, dst]) =>
         tryCrypto(() => Crypto.Bls12_381.g1HashToGroup(msg, dst)).pipe(
-          Either.map((p) => ({
+          Result.map((p) => ({
             _tag: "Const",
             value: { g1Element: Value.g1ToTuple(p) }
           }))
@@ -2116,7 +2120,7 @@ export const bls12_381_G1_compressV3: Builtin = {
   memModel: Cost.Constant(200),
   call: ([a]) =>
     expectG1(a, 0).pipe(
-      Either.map((a) => ({
+      Result.map((a) => ({
         _tag: "Const",
         value: Crypto.Bls12_381.g1Compress(a)
       }))
@@ -2131,9 +2135,9 @@ export const bls12_381_G1_uncompressV3: Builtin = {
   memModel: Cost.Constant(212),
   call: ([a]) =>
     expectBytes(a, 0).pipe(
-      Either.flatMap((bytes) =>
+      Result.flatMap((bytes) =>
         Crypto.Bls12_381.g1Uncompress(bytes).pipe(
-          Either.map((p) => ({
+          Result.map((p) => ({
             _tag: "Const",
             value: { g1Element: Value.g1ToTuple(p) }
           }))
@@ -2149,8 +2153,8 @@ export const bls12_381_G2_addV3: Builtin = {
   cpuModel: Cost.Constant(213),
   memModel: Cost.Constant(214),
   call: ([a, b]) =>
-    Either.all([expectG2(a, 0), expectG2(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    Result.all([expectG2(a, 0), expectG2(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: { g2Element: Value.g2ToTuple(Crypto.Bls12_381.g2Add(a, b)) }
       }))
@@ -2165,7 +2169,7 @@ export const bls12_381_G2_negV3: Builtin = {
   memModel: Cost.Constant(223),
   call: ([a]) =>
     expectG2(a, 0).pipe(
-      Either.map((a) => ({
+      Result.map((a) => ({
         _tag: "Const",
         value: { g2Element: Value.g2ToTuple(Crypto.Bls12_381.g2Neg(a)) }
       }))
@@ -2179,8 +2183,8 @@ export const bls12_381_G2_scalarMulV3: Builtin = {
   cpuModel: Cost.Linear(224, 225)(Cost.First),
   memModel: Cost.Constant(226),
   call: ([s, p]) =>
-    Either.all([expectBls12_381Scalar(s, 0, "G2"), expectG2(p, 1)]).pipe(
-      Either.map(([s, p]) => ({
+    Result.all([expectBls12_381Scalar(s, 0, "G2"), expectG2(p, 1)]).pipe(
+      Result.map(([s, p]) => ({
         _tag: "Const",
         value: {
           g2Element: Value.g2ToTuple(Crypto.Bls12_381.g2ScalarMul(s, p))
@@ -2196,11 +2200,11 @@ export const bls12_381_G2_multiScalarMulV3: Builtin = {
   cpuModel: Cost.Linear(316, 317)(Cost.Min),
   memModel: Cost.Constant(318),
   call: ([scalars, points]) =>
-    Either.all([
+    Result.all([
       expectBls12_381Scalars(scalars, 0, "G2"),
       expectG2List(points, 1)
     ]).pipe(
-      Either.map(([scalars, points]) => ({
+      Result.map(([scalars, points]) => ({
         _tag: "Const",
         value: {
           g2Element: Value.g2ToTuple(
@@ -2224,8 +2228,8 @@ export const bls12_381_G2_equalV3: Builtin = {
   cpuModel: Cost.Constant(217),
   memModel: Cost.Constant(218),
   call: ([a, b]) =>
-    Either.all([expectG2(a, 0), expectG2(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    Result.all([expectG2(a, 0), expectG2(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: Crypto.Bls12_381.g2Equals(a, b)
       }))
@@ -2240,9 +2244,9 @@ export const bls12_381_G2_hashToGroupV3: Builtin = {
   memModel: Cost.Constant(221),
   call: ([msg, dst]) =>
     expectBls12_381HashArgs(msg, dst).pipe(
-      Either.flatMap(([msg, dst]) =>
+      Result.flatMap(([msg, dst]) =>
         tryCrypto(() => Crypto.Bls12_381.g2HashToGroup(msg, dst)).pipe(
-          Either.map((p) => ({
+          Result.map((p) => ({
             _tag: "Const",
             value: { g2Element: Value.g2ToTuple(p) }
           }))
@@ -2259,7 +2263,7 @@ export const bls12_381_G2_compressV3: Builtin = {
   memModel: Cost.Constant(216),
   call: ([a]) =>
     expectG2(a, 0).pipe(
-      Either.map((a) => ({
+      Result.map((a) => ({
         _tag: "Const",
         value: Crypto.Bls12_381.g2Compress(a)
       }))
@@ -2274,9 +2278,9 @@ export const bls12_381_G2_uncompressV3: Builtin = {
   memModel: Cost.Constant(228),
   call: ([a]) =>
     expectBytes(a, 0).pipe(
-      Either.flatMap((bytes) =>
+      Result.flatMap((bytes) =>
         Crypto.Bls12_381.g2Uncompress(bytes).pipe(
-          Either.map((p) => ({
+          Result.map((p) => ({
             _tag: "Const",
             value: { g2Element: Value.g2ToTuple(p) }
           }))
@@ -2292,10 +2296,10 @@ export const bls12_381_millerLoopV3: Builtin = {
   cpuModel: Cost.Constant(231),
   memModel: Cost.Constant(232),
   call: ([a, b]) =>
-    Either.all([expectG1(a, 0), expectG2(b, 1)]).pipe(
-      Either.flatMap(([a, b]) =>
+    Result.all([expectG1(a, 0), expectG2(b, 1)]).pipe(
+      Result.flatMap(([a, b]) =>
         tryCrypto(() => Crypto.Bls12_381.millerLoop(a, b)).pipe(
-          Either.map((mlResult) => ({ _tag: "Const", value: { mlResult } }))
+          Result.map((mlResult) => ({ _tag: "Const", value: { mlResult } }))
         )
       )
     )
@@ -2308,8 +2312,8 @@ export const bls12_381_mulMlResultV3: Builtin = {
   cpuModel: Cost.Constant(233),
   memModel: Cost.Constant(234),
   call: ([a, b]) =>
-    Either.all([expectMlResult(a, 0), expectMlResult(b, 1)]).pipe(
-      Either.map(([a, b]) => ({
+    Result.all([expectMlResult(a, 0), expectMlResult(b, 1)]).pipe(
+      Result.map(([a, b]) => ({
         _tag: "Const",
         value: { mlResult: Crypto.Bls12_381.mulMlResult(a, b) }
       }))
@@ -2323,10 +2327,10 @@ export const bls12_381_finalVerifyV3: Builtin = {
   cpuModel: Cost.Constant(229),
   memModel: Cost.Constant(230),
   call: ([a, b]) =>
-    Either.all([expectMlResult(a, 0), expectMlResult(b, 1)]).pipe(
-      Either.flatMap(([a, b]) =>
+    Result.all([expectMlResult(a, 0), expectMlResult(b, 1)]).pipe(
+      Result.flatMap(([a, b]) =>
         tryCrypto(() => Crypto.Bls12_381.finalVerify(a, b)).pipe(
-          Either.map((value) => ({ _tag: "Const", value }))
+          Result.map((value) => ({ _tag: "Const", value }))
         )
       )
     )
@@ -2351,9 +2355,9 @@ function encodeUnsignedInteger(
   bigEndian: boolean,
   width: bigint,
   value: bigint
-): Either.Either<Uint8Array, InvalidArgument> {
+): Result.Result<Uint8Array, InvalidArgument> {
   if (width < 0n || width > MAX_INTEGER_TO_BYTESTRING_WIDTH) {
-    return Either.left(
+    return Result.fail(
       new InvalidArgument({
         message: `integerToByteString: width must be between 0 and ${MAX_INTEGER_TO_BYTESTRING_WIDTH}`
       })
@@ -2361,7 +2365,7 @@ function encodeUnsignedInteger(
   }
 
   if (value < 0n) {
-    return Either.left(
+    return Result.fail(
       new InvalidArgument({
         message: "integerToByteString: value must be non-negative"
       })
@@ -2371,7 +2375,7 @@ function encodeUnsignedInteger(
   let bytes = value == 0n && width == 0n ? [] : BigEndian.encode(value)
 
   if (bytes.length > Number(MAX_INTEGER_TO_BYTESTRING_WIDTH)) {
-    return Either.left(
+    return Result.fail(
       new InvalidArgument({
         message: "integerToByteString: value exceeds the 8192-byte limit"
       })
@@ -2381,7 +2385,7 @@ function encodeUnsignedInteger(
   const targetWidth = Number(width)
 
   if (targetWidth != 0 && bytes.length > targetWidth) {
-    return Either.left(
+    return Result.fail(
       new InvalidArgument({
         message: `integerToByteString: value does not fit in ${targetWidth} bytes`
       })
@@ -2398,7 +2402,7 @@ function encodeUnsignedInteger(
       : Bytes.pad(bytes, targetWidth)
   }
 
-  return Either.right(Bytes.toUint8Array(bytes))
+  return Result.succeed(Bytes.toUint8Array(bytes))
 }
 
 export const integerToByteStringV3: Builtin = {
@@ -2409,15 +2413,15 @@ export const integerToByteStringV3: Builtin = {
   memModel: Cost.LiteralYOrLinearZ(244, 245),
   argSizes: (args) => withArgSize(args, 1, integerToByteStringWidthSize),
   call: ([bigEndian, width, value]) =>
-    Either.all([
+    Result.all([
       expectBool(bigEndian, 0),
       expectInteger(width, 1),
       expectInteger(value, 2)
     ]).pipe(
-      Either.flatMap(([bigEndian, width, value]) =>
+      Result.flatMap(([bigEndian, width, value]) =>
         encodeUnsignedInteger(bigEndian, width, value)
       ),
-      Either.map((value) => ({ _tag: "Const", value }))
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 
@@ -2428,15 +2432,15 @@ export const byteStringToIntegerV3: Builtin = {
   cpuModel: Cost.QuadY(246, 247, 248),
   memModel: Cost.Linear(249, 250)(Cost.Second),
   call: ([bigEndian, bytes]) =>
-    Either.all([expectBool(bigEndian, 0), expectBytes(bytes, 1)]).pipe(
-      Either.flatMap(([bigEndian, bytes]) =>
+    Result.all([expectBool(bigEndian, 0), expectBytes(bytes, 1)]).pipe(
+      Result.flatMap(([bigEndian, bytes]) =>
         bytes.length == 0
-          ? Either.right(0n)
+          ? Result.succeed(0n)
           : bigEndian
             ? BigEndian.decode(bytes)
             : LittleEndian.decode(bytes)
       ),
-      Either.map((value) => ({ _tag: "Const", value }))
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 
@@ -2448,7 +2452,10 @@ export const lengthOfArrayV3: Builtin = {
   memModel: Cost.Constant(306),
   call: ([array]) =>
     expectArray(array, 0).pipe(
-      Either.map(({ items }) => ({ _tag: "Const", value: BigInt(items.length) }))
+      Result.map(({ items }) => ({
+        _tag: "Const",
+        value: BigInt(items.length)
+      }))
     )
 }
 
@@ -2464,7 +2471,7 @@ export const listToArrayV3: Builtin = {
     ),
   call: ([list]) =>
     expectList(list, 0).pipe(
-      Either.map(({ itemType, items }) => ({
+      Result.map(({ itemType, items }) => ({
         _tag: "Const",
         value: { _tag: "Array", itemType, items: items.slice() }
       }))
@@ -2478,11 +2485,11 @@ export const indexArrayV3: Builtin = {
   cpuModel: Cost.Constant(311),
   memModel: Cost.Constant(312),
   call: ([array, index]) =>
-    Either.all([expectArray(array, 0), expectInteger(index, 1)]).pipe(
-      Either.flatMap(([{ items }, i]) =>
+    Result.all([expectArray(array, 0), expectInteger(index, 1)]).pipe(
+      Result.flatMap(([{ items }, i]) =>
         i < 0n || i >= BigInt(items.length)
-          ? Either.left(new OutOfRange(items.length, Number(i)))
-          : Either.right({ _tag: "Const" as const, value: items[Number(i)] })
+          ? Result.fail(new OutOfRange(items.length, Number(i)))
+          : Result.succeed({ _tag: "Const" as const, value: items[Number(i)] })
       )
     )
 }
@@ -2500,16 +2507,16 @@ export const insertCoinV3: Builtin = {
         : Value.memSize(value)
     ),
   call: ([policy, name, quantity, value]) =>
-    Either.all([
+    Result.all([
       expectBytes(policy, 0),
       expectBytes(name, 1),
       expectInteger(quantity, 2),
       expectAssetValue(value, 3)
     ]).pipe(
-      Either.flatMap(([policy, name, quantity, value]) =>
+      Result.flatMap(([policy, name, quantity, value]) =>
         Value.insertCoin(policy, name, quantity, value)
       ),
-      Either.map((value) => ({ _tag: "Const", value }))
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 
@@ -2526,12 +2533,12 @@ export const lookupCoinV3: Builtin = {
         : Value.memSize(value)
     ),
   call: ([policy, name, value]) =>
-    Either.all([
+    Result.all([
       expectBytes(policy, 0),
       expectBytes(name, 1),
       expectAssetValue(value, 2)
     ]).pipe(
-      Either.map(([policy, name, value]) => ({
+      Result.map(([policy, name, value]) => ({
         _tag: "Const",
         value: Value.lookupCoin(policy, name, value)
       }))
@@ -2545,9 +2552,9 @@ export const unionValueV3: Builtin = {
   cpuModel: Cost.InteractionXY(326, 327, 328, 329),
   memModel: Cost.Linear(330, 331)(Cost.Sum),
   call: ([a, b]) =>
-    Either.all([expectAssetValue(a, 0), expectAssetValue(b, 1)]).pipe(
-      Either.flatMap(([a, b]) => Value.unionAssetValues(a, b)),
-      Either.map((value) => ({ _tag: "Const", value }))
+    Result.all([expectAssetValue(a, 0), expectAssetValue(b, 1)]).pipe(
+      Result.flatMap(([a, b]) => Value.unionAssetValues(a, b)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 
@@ -2558,14 +2565,14 @@ export const valueContainsV3: Builtin = {
   cpuModel: Cost.ConstantBelowDiag(332)(Cost.LinearXY(333, 334, 335)),
   memModel: Cost.Constant(336),
   call: ([container, contained]) =>
-    Either.all([
+    Result.all([
       expectAssetValue(container, 0),
       expectAssetValue(contained, 1)
     ]).pipe(
-      Either.flatMap(([container, contained]) =>
+      Result.flatMap(([container, contained]) =>
         Value.assetValueContains(container, contained)
       ),
-      Either.map((value) => ({ _tag: "Const", value }))
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 
@@ -2577,8 +2584,8 @@ export const valueDataV3: Builtin = {
   memModel: Cost.Linear(339, 340)(Cost.First),
   call: ([value]) =>
     expectAssetValue(value, 0).pipe(
-      Either.flatMap(Value.assetValueToData),
-      Either.map((data) => ({ _tag: "Const", value: { data } }))
+      Result.flatMap(Value.assetValueToData),
+      Result.map((data) => ({ _tag: "Const", value: { data } }))
     )
 }
 
@@ -2596,8 +2603,8 @@ export const unValueDataV3: Builtin = {
     ),
   call: ([value]) =>
     expectData(value, 0).pipe(
-      Either.flatMap(({ data }) => Value.assetValueFromData(data)),
-      Either.map((value) => ({ _tag: "Const", value }))
+      Result.flatMap(({ data }) => Value.assetValueFromData(data)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 
@@ -2608,9 +2615,9 @@ export const scaleValueV3: Builtin = {
   cpuModel: Cost.Linear(346, 347)(Cost.Second),
   memModel: Cost.Linear(348, 349)(Cost.Second),
   call: ([scalar, value]) =>
-    Either.all([expectInteger(scalar, 0), expectAssetValue(value, 1)]).pipe(
-      Either.flatMap(([scalar, value]) => Value.scaleAssetValue(scalar, value)),
-      Either.map((value) => ({ _tag: "Const", value }))
+    Result.all([expectInteger(scalar, 0), expectAssetValue(value, 1)]).pipe(
+      Result.flatMap(([scalar, value]) => Value.scaleAssetValue(scalar, value)),
+      Result.map((value) => ({ _tag: "Const", value }))
     )
 }
 

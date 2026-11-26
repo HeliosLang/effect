@@ -1,4 +1,5 @@
-import { Effect, Either, Encoding, Schema } from "effect"
+import { Effect, Result, Schema, SchemaGetter } from "effect"
+import { Hex } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
 import {
   decodeBytes,
@@ -8,6 +9,7 @@ import {
 } from "../../Codecs/Cbor.js"
 import * as Bip32 from "../../Crypto/Bip32.js"
 import * as Blake2b from "../../Crypto/Blake2b.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import type { PubKeyHash } from "./PubKeyHash.js"
 
@@ -18,22 +20,29 @@ export type PubKey = Bip32.VerificationKey
 
 export const make = Bip32.makeVerificationKey
 
-export const FromUplcData = Schema.transformOrFail(
+export const FromUplcData = schemaTransform(
   Data.ByteArray,
-  Schema.typeSchema(PubKey),
+  Schema.toType(PubKey),
   {
-    strict: true,
-    decode: make,
-    encode: (vk: PubKey) => Effect.succeed(Bip32.vkBytes(vk))
+    decode: SchemaGetter.transformEffect((bytes) =>
+      Effect.fromResult(make(bytes))
+    ),
+    encode: SchemaGetter.transformEffect((vk: PubKey) =>
+      Effect.succeed(Bip32.vkBytes(vk))
+    )
   }
 )
 
 export const decode = (bytes: Bytes.BytesLike): DecodeResult<PubKey> =>
   decodeBytes(bytes).pipe(
-    Either.flatMap(make),
-    Either.mapLeft(
+    Result.flatMap(make),
+    Result.mapError(
       (e) =>
-        new DecodeError(Bytes.makeStream(bytes), e.message ?? "Invalid Pub Key")
+        new DecodeError(
+          Bytes.makeStream(bytes),
+          ("message" in e ? e.message : e.annotations?.message) ??
+            "Invalid Pub Key"
+        )
     )
   )
 
@@ -48,5 +57,5 @@ export const dummy: PubKey = Bip32.makeVerificationKeyUnsafe(
 ) as PubKey
 
 export function hash(pk: PubKey): PubKeyHash {
-  return Encoding.encodeHex(Blake2b.hashSync(bytes(pk), 28)) as PubKeyHash
+  return Hex.encode(Blake2b.hashSync(bytes(pk), 28)) as PubKeyHash
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { Hex } from "effect/encoding"
 import * as Builtins from "./Builtins.js"
 import type { Value as CekValue } from "./Cek.js"
 import type * as Value from "./Value.js"
@@ -11,7 +12,7 @@ function constValue(value: Value.Value): CekValue {
 function callBuiltin(
   builtin: Builtins.Builtin,
   args: readonly Value.Value[]
-): Either.Either<CekValue, unknown> {
+): Result.Result<CekValue, unknown> {
   return builtin.call(args.map(constValue), {} as never)
 }
 
@@ -19,7 +20,7 @@ function callConst(
   builtin: Builtins.Builtin,
   args: readonly Value.Value[]
 ): Value.Value {
-  const result = Either.getOrThrow(callBuiltin(builtin, args))
+  const result = Result.getOrThrow(callBuiltin(builtin, args))
 
   if (result._tag != "Const") {
     throw new Error(`expected '${builtin.name}' to return a constant`)
@@ -44,15 +45,13 @@ function callBytes(
 describe("UPLC builtins 71-74", () => {
   it("hashes empty bytes with Keccak-256", () => {
     expect(
-      Encoding.encodeHex(callBytes(Builtins.keccak_256V3, [new Uint8Array()]))
+      Hex.encode(callBytes(Builtins.keccak_256V3, [new Uint8Array()]))
     ).toBe("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")
   })
 
   it("hashes empty bytes with Blake2b-224", () => {
     expect(
-      Encoding.encodeHex(
-        callBytes(Builtins.blake2b_224V3, [new Uint8Array()])
-      )
+      Hex.encode(callBytes(Builtins.blake2b_224V3, [new Uint8Array()]))
     ).toBe("836cc68931c2e4e3e838602eca1902591d216837bafddfe6f0c8cb07")
   })
 
@@ -93,7 +92,7 @@ describe("UPLC builtins 71-74", () => {
       [true, 0n, 1n << 65536n] as const
     ]) {
       expect(
-        Either.isLeft(callBuiltin(Builtins.integerToByteStringV3, args))
+        Result.isFailure(callBuiltin(Builtins.integerToByteStringV3, args))
       ).toBeTrue()
     }
   })

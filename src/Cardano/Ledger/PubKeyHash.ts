@@ -1,10 +1,12 @@
-import { Effect, Either, Encoding, Schema } from "effect"
+import { Effect, Result, Schema, SchemaGetter } from "effect"
+import { Hex } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
 import {
   decodeBytes,
   type DecodeResult,
   encodeBytes
 } from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 
 export function isValid(pkh: string): pkh is PubKeyHash {
@@ -12,27 +14,32 @@ export function isValid(pkh: string): pkh is PubKeyHash {
 }
 
 export const PubKeyHash = Schema.String.pipe(
-  Schema.filter((pkh: string) => isValid(pkh) || "Invalid Cardano PubKeyHash"),
+  Schema.check(
+    Schema.makeFilter(
+      (pkh: string) => isValid(pkh) || "Invalid Cardano PubKeyHash"
+    )
+  ),
   Schema.brand("PubKeyHash")
 )
 
-export type PubKeyHash = Schema.Schema.Type<typeof PubKeyHash>
+export type PubKeyHash = typeof PubKeyHash.Type
 
 export function make(bytes: Bytes.BytesLike) {
-  return Schema.decodeEither(PubKeyHash)(Bytes.toHex(bytes))
+  return Schema.decodeResult(PubKeyHash)(Bytes.toHex(bytes))
 }
 
-export const FromUplcData = Schema.transform(Data.ByteArray, PubKeyHash, {
-  strict: true,
-  decode: Encoding.encodeHex,
-  encode: (s) => Effect.runSync(Encoding.decodeHex(s))
+export const FromUplcData = schemaTransform(Data.ByteArray, PubKeyHash, {
+  decode: SchemaGetter.transform(Hex.encode),
+  encode: SchemaGetter.transform((s) =>
+    Effect.runSync(Effect.fromResult(Hex.decode(s)))
+  )
 })
 
 export const decode = (bytes: Bytes.BytesLike): DecodeResult<PubKeyHash> =>
   decodeBytes(bytes).pipe(
-    Either.map((bytes) => new Uint8Array(bytes)),
-    Either.map(Encoding.encodeHex),
-    Either.map(Schema.decodeSync(PubKeyHash))
+    Result.map((bytes) => new Uint8Array(bytes)),
+    Result.map(Hex.encode),
+    Result.map(Schema.decodeSync(PubKeyHash))
   )
 
 export function encode(pkh: PubKeyHash): number[] {

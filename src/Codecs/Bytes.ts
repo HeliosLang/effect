@@ -1,4 +1,5 @@
-import { Data, Either, Encoding } from "effect"
+import { Data, Result } from "effect"
+import { EncodingError, Hex } from "effect/encoding"
 import { encode as encodeIntBE } from "./BigEndian.js"
 
 export type BytesLike = string | number[] | Uint8Array | Stream
@@ -22,13 +23,12 @@ export function toArray(
   if (bytes instanceof Uint8Array) {
     return Array.from(bytes)
   } else if (typeof bytes == "string") {
-    const result = Encoding.decodeHex(bytes)
-    if (Either.isLeft(result)) {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
-      throw result.left
+    const result = Hex.decode(bytes)
+    if (Result.isFailure(result)) {
+      throw result.failure
     }
 
-    return Array.from(result.right)
+    return Array.from(result.success)
   } else if (Array.isArray(bytes)) {
     return bytes as number[]
   } else if ("peekRemaining" in bytes) {
@@ -40,13 +40,13 @@ export function toArray(
 
 export function toHex(bytes: string | number[] | Uint8Array | Stream): string {
   if (bytes instanceof Uint8Array) {
-    return Encoding.encodeHex(bytes)
+    return Hex.encode(bytes)
   } else if (typeof bytes == "string") {
     return bytes
   } else if (Array.isArray(bytes)) {
-    return Encoding.encodeHex(Uint8Array.from(bytes))
+    return Hex.encode(Uint8Array.from(bytes))
   } else if ("peekRemaining" in bytes) {
-    return Encoding.encodeHex(Uint8Array.from(bytes.peekRemaining()))
+    return Hex.encode(Uint8Array.from(bytes.peekRemaining()))
   } else {
     throw new Error("Expected BytesLike")
   }
@@ -63,13 +63,12 @@ export function toUint8Array(
   if (bytes instanceof Uint8Array) {
     return bytes as Uint8Array<ArrayBuffer>
   } else if (typeof bytes == "string") {
-    const result = Encoding.decodeHex(bytes)
-    if (Either.isLeft(result)) {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
-      throw result.left
+    const result = Hex.decode(bytes)
+    if (Result.isFailure(result)) {
+      throw result.failure
     }
 
-    return result.right as Uint8Array<ArrayBuffer>
+    return result.success as Uint8Array<ArrayBuffer>
   } else if (Array.isArray(bytes)) {
     return Uint8Array.from(bytes)
   } else if ("peekRemaining" in bytes) {
@@ -84,11 +83,11 @@ export interface Stream {
   readonly pos: number
   copy(): Stream
   isAtEnd(): boolean
-  peekOne(): Either.Either<number, EndOfStreamError>
-  peekMany(n: number): Either.Either<number[], EndOfStreamError>
+  peekOne(): Result.Result<number, EndOfStreamError>
+  peekMany(n: number): Result.Result<number[], EndOfStreamError>
   peekRemaining(): number[]
-  shiftOne(): Either.Either<number, EndOfStreamError>
-  shiftMany(n: number): Either.Either<number[], EndOfStreamError>
+  shiftOne(): Result.Result<number, EndOfStreamError>
+  shiftMany(n: number): Result.Result<number[], EndOfStreamError>
   shiftRemaining(): number[]
 }
 
@@ -148,11 +147,11 @@ class StreamImpl implements Stream {
    * @returns
    * The byte at the current position
    */
-  peekOne(): Either.Either<number, EndOfStreamError> {
+  peekOne(): Result.Result<number, EndOfStreamError> {
     if (this.pos < this.bytes.length) {
-      return Either.right(this.bytes[this.pos])
+      return Result.succeed(this.bytes[this.pos])
     } else {
-      return Either.left(new EndOfStreamError(this))
+      return Result.fail(new EndOfStreamError(this))
     }
   }
 
@@ -162,15 +161,17 @@ class StreamImpl implements Stream {
    * @throws
    * If n is negative
    */
-  peekMany(n: number): Either.Either<number[], EndOfStreamError> {
+  peekMany(n: number): Result.Result<number[], EndOfStreamError> {
     if (n < 0) {
       throw new RangeError(`Unexpected negative n: ${n}`)
     }
 
     if (this.pos + n <= this.bytes.length) {
-      return Either.right(Array.from(this.bytes.slice(this.pos, this.pos + n)))
+      return Result.succeed(
+        Array.from(this.bytes.slice(this.pos, this.pos + n))
+      )
     } else {
-      return Either.left(new EndOfStreamError(this))
+      return Result.fail(new EndOfStreamError(this))
     }
   }
 
@@ -183,13 +184,13 @@ class StreamImpl implements Stream {
    * @throws
    * If at end
    */
-  shiftOne(): Either.Either<number, EndOfStreamError> {
+  shiftOne(): Result.Result<number, EndOfStreamError> {
     if (this.pos < this.bytes.length) {
       const b = this.bytes[this.pos]
       this.pos += 1
-      return Either.right(b)
+      return Result.succeed(b)
     } else {
-      return Either.left(new EndOfStreamError(this))
+      return Result.fail(new EndOfStreamError(this))
     }
   }
 
@@ -199,7 +200,7 @@ class StreamImpl implements Stream {
    * @throws
    * If n is negative
    */
-  shiftMany(n: number): Either.Either<number[], EndOfStreamError> {
+  shiftMany(n: number): Result.Result<number[], EndOfStreamError> {
     if (n < 0) {
       throw new RangeError(`Unexpected negative n: ${n}`)
     }
@@ -207,9 +208,9 @@ class StreamImpl implements Stream {
     if (this.pos + n <= this.bytes.length) {
       const res = Array.from(this.bytes.slice(this.pos, this.pos + n))
       this.pos += n
-      return Either.right(res)
+      return Result.succeed(res)
     } else {
-      return Either.left(new EndOfStreamError(this))
+      return Result.fail(new EndOfStreamError(this))
     }
   }
 
@@ -354,5 +355,10 @@ export function DecodeException(
   bytes: string | number[] | Uint8Array | Stream,
   message: string
 ) {
-  return Encoding.DecodeException(toHex(bytes), message)
+  return new EncodingError.EncodingError({
+    kind: "Decode",
+    module: "Bytes",
+    input: toHex(bytes),
+    message
+  })
 }

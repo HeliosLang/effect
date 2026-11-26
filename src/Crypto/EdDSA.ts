@@ -1,7 +1,8 @@
-import { Data, Either, Encoding } from "effect"
+import { Data, Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import { type Curve, CurveHelper, type Point2I } from "./Curve.js"
-import * as Sha2_512 from "./Sha2_512.js"
 import { type Field } from "./Field.js"
+import * as Sha2_512 from "./Sha2_512.js"
 
 export class BadPrivateKeyLength extends Data.TaggedError(
   "Crypto.EdDSA.BadPrivateKeyLength"
@@ -41,14 +42,14 @@ export class BadPublicKeyLength extends Data.TaggedError(
 export type Codec = {
   decodePoint(
     bytes: Uint8Array
-  ): Either.Either<Point2I, Encoding.DecodeException>
+  ): Result.Result<Point2I, EncodingError.EncodingError>
   encodePoint(point: Point2I): Uint8Array
   decodePrivateKey(
     bytes: Uint8Array
-  ): Either.Either<bigint, Encoding.DecodeException>
+  ): Result.Result<bigint, EncodingError.EncodingError>
   decodeScalar(
     bytes: Uint8Array
-  ): Either.Either<bigint, Encoding.DecodeException>
+  ): Result.Result<bigint, EncodingError.EncodingError>
   encodeScalar(x: bigint): Uint8Array
 }
 
@@ -153,7 +154,7 @@ export class EdDSA<T> {
       offset += chunk.length
     })
 
-    return Either.getOrThrow(this.codec.decodeScalar(Sha2_512.hashSync(bytes)))
+    return Result.getOrThrow(this.codec.decodeScalar(Sha2_512.hashSync(bytes)))
   }
 
   /**
@@ -166,17 +167,17 @@ export class EdDSA<T> {
   derivePublicKey(
     privateKeyBytes: Uint8Array,
     hashPrivateKey: boolean = true
-  ): Either.Either<Uint8Array, BadPrivateKeyLength> {
+  ): Result.Result<Uint8Array, BadPrivateKeyLength> {
     if (hashPrivateKey) {
       privateKeyBytes = Sha2_512.hashSync(privateKeyBytes)
     } else {
       if (privateKeyBytes.length != 64) {
-        return Either.left(new BadPrivateKeyLength(privateKeyBytes))
+        return Result.fail(new BadPrivateKeyLength(privateKeyBytes))
       }
     }
 
     // we know that `privateKeyBytes` isn't empty, so `decodePrivateKey()` should never throw an error
-    const privateKey = Either.getOrThrow(
+    const privateKey = Result.getOrThrow(
       this.codec.decodePrivateKey(privateKeyBytes)
     )
 
@@ -190,7 +191,7 @@ export class EdDSA<T> {
       this.curve.toAffine(publicKey)
     )
 
-    return Either.right(publicKeyBytes)
+    return Result.succeed(publicKeyBytes)
   }
 
   /**
@@ -207,19 +208,19 @@ export class EdDSA<T> {
     message: Uint8Array,
     privateKeyBytes: Uint8Array,
     hashPrivateKey: boolean = true
-  ): Either.Either<Uint8Array, BadPrivateKeyLength> {
+  ): Result.Result<Uint8Array, BadPrivateKeyLength> {
     if (hashPrivateKey) {
       privateKeyBytes = Sha2_512.hashSync(privateKeyBytes)
     } else {
       if (privateKeyBytes.length != 64) {
-        return Either.left(new BadPrivateKeyLength(privateKeyBytes))
+        return Result.fail(new BadPrivateKeyLength(privateKeyBytes))
       }
     }
 
     // Extract privateKey as integer
     //   (Not vulnerable to timing attack because there is no mixing with the message,
     //      so always takes the same amount of time for the same privateKey)
-    const privateKey = Either.getOrThrow(
+    const privateKey = Result.getOrThrow(
       this.codec.decodePrivateKey(privateKeyBytes)
     )
 
@@ -256,7 +257,7 @@ export class EdDSA<T> {
     const b = this.Z.add(k, f * privateKey)
     const bEncoded = this.codec.encodeScalar(b)
 
-    return Either.right(
+    return Result.succeed(
       new Uint8Array(Array.from(aEncoded).concat(Array.from(bEncoded)))
     )
   }
@@ -279,33 +280,33 @@ export class EdDSA<T> {
     signature: Uint8Array,
     message: Uint8Array,
     publicKey: Uint8Array
-  ): Either.Either<boolean, BadSignatureLength | BadPublicKeyLength> {
+  ): Result.Result<boolean, BadSignatureLength | BadPublicKeyLength> {
     if (signature.length != 64) {
-      return Either.left(new BadSignatureLength(signature))
+      return Result.fail(new BadSignatureLength(signature))
     }
 
     const a = this.curve.fromAffine(
-      Either.getOrThrow(this.codec.decodePoint(signature.slice(0, 32)))
+      Result.getOrThrow(this.codec.decodePoint(signature.slice(0, 32)))
     )
 
     if (!this.curve.isValidPoint(a)) {
-      return Either.right(false)
+      return Result.succeed(false)
     }
 
-    const b = Either.getOrThrow(
+    const b = Result.getOrThrow(
       this.codec.decodeScalar(signature.slice(32, 64))
     )
 
     if (publicKey.length != 32) {
-      return Either.left(new BadPublicKeyLength(publicKey))
+      return Result.fail(new BadPublicKeyLength(publicKey))
     }
 
     const h = this.curve.fromAffine(
-      Either.getOrThrow(this.codec.decodePoint(publicKey))
+      Result.getOrThrow(this.codec.decodePoint(publicKey))
     )
 
     if (!this.curve.isValidPoint(h)) {
-      return Either.right(false)
+      return Result.succeed(false)
     }
 
     const f = this.oneWay(signature.slice(0, 32), publicKey, message)
@@ -315,6 +316,6 @@ export class EdDSA<T> {
     const left = curveHelper.scale(this.curve.fromAffine(this.G), b)
     const right = this.curve.add(a, curveHelper.scale(h, f))
 
-    return Either.right(this.curve.equals(left, right))
+    return Result.succeed(this.curve.equals(left, right))
   }
 }

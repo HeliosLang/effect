@@ -10,11 +10,13 @@ export function isValid(s: string): s is Type {
 }
 
 export const Type = Schema.String.pipe(
-  Schema.filter((s: string) => isValid(s) || "Invalid Uplc Type bits"),
+  Schema.check(
+    Schema.makeFilter((s: string) => isValid(s) || "Invalid Uplc Type bits")
+  ),
   Schema.brand("UplcType")
 )
 
-export type Type = Schema.Schema.Type<typeof Type>
+export type Type = typeof Type.Type
 
 export const Bool = "0100" as Type
 

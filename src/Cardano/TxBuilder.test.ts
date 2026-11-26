@@ -2,10 +2,10 @@ import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import * as Ledger from "./Ledger/index.js"
 import * as Network from "./Network/index.js"
+import { testParams } from "./Network/Params.js"
 import * as TxBuilder from "./TxBuilder.js"
 import * as Uplc from "./Uplc/index.js"
 import * as Wallet from "./Wallet.js"
-import { testParams } from "./Network/Params.js"
 
 describe("can balance Tx", () => {
   it("sorts minted assets after minting", () => {
@@ -173,7 +173,7 @@ describe("can balance Tx", () => {
         }
       }),
       Effect.flatMap(TxBuilder.build()),
-      Effect.either
+      Effect.result
     )
 
     const result = Effect.runSync(
@@ -196,13 +196,13 @@ describe("can balance Tx", () => {
       )
     )
 
-    expect(result._tag).toBe("Left")
+    expect(result._tag).toBe("Failure")
 
-    if (result._tag == "Right") {
+    if (result._tag == "Success") {
       throw new Error("Expected build to fail")
     }
 
-    const error = result.left
+    const error = result.failure
 
     expect(error).toBeInstanceOf(TxBuilder.InsufficientBalancingAssets)
 

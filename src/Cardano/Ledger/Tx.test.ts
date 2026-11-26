@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Either } from "effect"
+import { Effect, Result } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Network from "../Network/index.js"
 import { testParams } from "../Network/Params.js"
@@ -10,12 +10,12 @@ import * as DCert from "./DCert.js"
 import * as PubKey from "./PubKey.js"
 import * as RewardAddress from "./RewardAddress.js"
 import * as Signature from "./Signature.js"
+import * as Tx from "./Tx.js"
 import * as UTxO from "./UTxO.js"
 import * as UTxORef from "./UTxORef.js"
-import * as Tx from "./Tx.js"
 
 const makePubKey = (byte: number): PubKey.PubKey =>
-  Either.getOrThrow(PubKey.make(new Uint8Array(new Array(32).fill(byte))))
+  Result.getOrThrow(PubKey.make(new Uint8Array(new Array(32).fill(byte))))
 
 const makeRef = (byte: number, index = 0): UTxORef.UTxORef =>
   (`${byte.toString(16).padStart(2, "0")}`.repeat(32) +

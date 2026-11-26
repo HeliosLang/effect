@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Bits from "./Bits.js"
 
 describe("Bits.Reader", () => {
@@ -190,36 +190,36 @@ describe("Bits.Writer", () => {
 describe("Bits.fromByte", () => {
   describe("calling with 7 as the input byte", () => {
     it('returns "0b00000111"', () => {
-      expect(Bits.fromByte(7)).toEqual(Either.right("0b00000111"))
+      expect(Bits.fromByte(7)).toEqual(Result.succeed("0b00000111"))
     })
 
     it('returns "00000111" if prefix=false', () => {
-      expect(Bits.fromByte(7, 8, false)).toEqual(Either.right("00000111"))
+      expect(Bits.fromByte(7, 8, false)).toEqual(Result.succeed("00000111"))
     })
 
     it('returns "111" if n=3 and prefix=false', () => {
-      expect(Bits.fromByte(7, 3, false)).toEqual(Either.right("111"))
+      expect(Bits.fromByte(7, 3, false)).toEqual(Result.succeed("111"))
     })
 
     it("fails if n=2", () => {
-      expect(Bits.fromByte(7, 2)._tag).toBe("Left")
+      expect(Bits.fromByte(7, 2)._tag).toBe("Failure")
     })
   })
 
   it("fails for 0 if n=0", () => {
-    expect(Bits.fromByte(0, 0, false)._tag).toBe("Left")
+    expect(Bits.fromByte(0, 0, false)._tag).toBe("Failure")
   })
 
   it("fails for a negative number", () => {
-    expect(Bits.fromByte(-1)._tag).toBe("Left")
+    expect(Bits.fromByte(-1)._tag).toBe("Failure")
   })
 
   it("fails for a non-whole number", () => {
-    expect(Bits.fromByte(3.14)._tag).toBe("Left")
+    expect(Bits.fromByte(3.14)._tag).toBe("Failure")
   })
 
   it("fails for a number larger than 255", () => {
-    expect(Bits.fromByte(256)._tag).toBe("Left")
+    expect(Bits.fromByte(256)._tag).toBe("Failure")
   })
 })
 

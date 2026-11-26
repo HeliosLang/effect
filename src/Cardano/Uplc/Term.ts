@@ -1,4 +1,4 @@
-import { Either, Schema } from "effect"
+import { Result, Schema } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as Flat from "../../Codecs/Flat.js"
@@ -20,9 +20,9 @@ export const SourceSpan = Schema.Struct({
   )
 })
 
-export type SourceSpan = Schema.Schema.Type<typeof SourceSpan>
+export type SourceSpan = typeof SourceSpan.Type
 
-const SuspendedTerm = Schema.suspend((): Schema.Schema<Term, Term> => Term)
+const SuspendedTerm = Schema.suspend((): Schema.Codec<Term, Term> => Term)
 
 export const Apply = Schema.TaggedStruct("Apply", {
   fn: SuspendedTerm,
@@ -194,7 +194,7 @@ export type Var = {
   sourceSpan?: SourceSpan | undefined
 }
 
-export const Term = Schema.Union(
+export const Term = Schema.Union([
   Apply,
   Builtin$,
   Case,
@@ -205,7 +205,7 @@ export const Term = Schema.Union(
   Force,
   Lambda,
   Var
-)
+])
 
 export type Term =
   | Apply
@@ -313,7 +313,7 @@ const decodeFlatBytes = (bytes: Bytes.BytesLike) => {
 
 export const decodeRoot = (
   bytes: Bytes.BytesLike
-): Either.Either<Term, Error> => {
+): Result.Result<Term, Error> => {
   if (!Cbor.isMap(bytes)) {
     return decodeFlatBytes(bytes)
   } else {
@@ -321,9 +321,9 @@ export const decodeRoot = (
       0: Cbor.decodeBytes,
       1: Metadata.decode
     })(bytes).pipe(
-      Either.flatMap(({ 0: rootFlatBytes, 1: metadata }) => {
+      Result.flatMap(({ 0: rootFlatBytes, 1: metadata }) => {
         if (!rootFlatBytes) {
-          return Either.left(
+          return Result.fail(
             new Cbor.DecodeError(
               Bytes.makeStream(bytes),
               "Entry 0 missing from verbose UPLC encoding"
@@ -332,7 +332,7 @@ export const decodeRoot = (
         }
 
         return decodeFlatBytes(rootFlatBytes).pipe(
-          Either.map((ast) => {
+          Result.map((ast) => {
             if (metadata) {
               Metadata.apply(ast, metadata)
             }
@@ -393,7 +393,7 @@ export const encodeRoot = (
  */
 export const decode =
   ({ builtinName }: { builtinName?: (id: number) => string | undefined }) =>
-  (r: Flat.Reader): Either.Either<Term, Error> => {
+  (r: Flat.Reader): Result.Result<Term, Error> => {
     /**
      * Undefined -> decoding
      * Defined -> collecting
@@ -453,10 +453,10 @@ export const decode =
             {
               const value = Value.decode(r)
 
-              if (Either.isLeft(value)) {
-                return Either.left(value.left)
+              if (Result.isFailure(value)) {
+                return Result.fail(value.failure)
               }
-              term = { _tag: "Const", value: value.right }
+              term = { _tag: "Const", value: value.success }
             }
             break
           case ForceTag:
@@ -490,7 +490,7 @@ export const decode =
             collect.push({ kind: "casearg" })
             break
           default:
-            return Either.left(
+            return Result.fail(
               new Error("term tag " + tag.toString() + " unhandled")
             )
         }
@@ -498,7 +498,7 @@ export const decode =
         const c = collect.pop()
 
         if (!c) {
-          return Either.left(
+          return Result.fail(
             new Error("Term decoding failed, collect is empty")
           )
         }
@@ -560,10 +560,10 @@ export const decode =
     }
 
     if (term === undefined) {
-      return Either.left(new Error("term decoding failed"))
+      return Result.fail(new Error("term decoding failed"))
     }
 
-    return Either.right(term)
+    return Result.succeed(term)
   }
 
 /**

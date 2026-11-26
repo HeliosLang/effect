@@ -1,7 +1,7 @@
-import { Either, Encoding } from "effect"
+import { Result } from "effect"
+import { EncodingError } from "effect/encoding"
 import * as BigEndian from "../Codecs/BigEndian.js"
 import * as Bytes from "../Codecs/Bytes.js"
-import * as Sha2_256 from "./Sha2_256.js"
 import {
   FieldHelper,
   mod,
@@ -9,6 +9,7 @@ import {
   ScalarField,
   type Field
 } from "./Field.js"
+import * as Sha2_256 from "./Sha2_256.js"
 
 export type Fp = bigint
 export type Fp2 = [bigint, bigint]
@@ -193,7 +194,7 @@ const G2_GENERATOR_AFFINE: Affine<Fp2> = {
 function bytesDecodeError(
   bytes: number[] | Uint8Array,
   msg: string
-): Encoding.DecodeException {
+): EncodingError.EncodingError {
   return Bytes.DecodeException(bytes, msg)
 }
 
@@ -215,7 +216,7 @@ function encodeIntBE48(x: bigint): number[] {
 }
 
 function decodeIntBE(bytes: number[] | Uint8Array): bigint {
-  return Either.getOrThrow(BigEndian.decode(bytes))
+  return Result.getOrThrow(BigEndian.decode(bytes))
 }
 
 class FpField extends FieldHelper<bigint> {
@@ -878,10 +879,10 @@ export function encodeG2(point: G2): Uint8Array {
 
 export function decodeG1(
   bytes: Uint8Array | number[]
-): Either.Either<G1, Encoding.DecodeException> {
+): Result.Result<G1, EncodingError.EncodingError> {
   try {
     if (bytes.length != 48) {
-      return Either.left(
+      return Result.fail(
         bytesDecodeError(bytes, `expected 48 bytes, got ${bytes.length}`)
       )
     }
@@ -890,17 +891,17 @@ export function decodeG1(
     const head = tmp[0]
 
     if ((head & 0b10000000) == 0) {
-      return Either.left(bytesDecodeError(bytes, "G1 point is not compressed"))
+      return Result.fail(bytesDecodeError(bytes, "G1 point is not compressed"))
     }
 
     if ((head & 0b01000000) != 0) {
       if (head != 0b11000000 || tmp.slice(1).some((b) => b != 0)) {
-        return Either.left(
+        return Result.fail(
           bytesDecodeError(bytes, "invalid G1 infinity encoding")
         )
       }
 
-      return Either.right(g1Zero())
+      return Result.succeed(g1Zero())
     }
 
     const largest = (head & 0b00100000) != 0
@@ -908,7 +909,7 @@ export function decodeG1(
     const x = decodeIntBE(tmp)
 
     if (x >= P) {
-      return Either.left(
+      return Result.fail(
         bytesDecodeError(bytes, "G1 x coordinate out of range")
       )
     }
@@ -917,12 +918,12 @@ export function decodeG1(
     const point = g1FromAffine({ x, y })
 
     if (!g1IsValidPoint(point) || !g1IsInSubgroup(point)) {
-      return Either.left(bytesDecodeError(bytes, "invalid G1 point"))
+      return Result.fail(bytesDecodeError(bytes, "invalid G1 point"))
     }
 
-    return Either.right(point)
+    return Result.succeed(point)
   } catch (e) {
-    return Either.left(
+    return Result.fail(
       bytesDecodeError(bytes, e instanceof Error ? e.message : String(e))
     )
   }
@@ -930,10 +931,10 @@ export function decodeG1(
 
 export function decodeG2(
   bytes: Uint8Array | number[]
-): Either.Either<G2, Encoding.DecodeException> {
+): Result.Result<G2, EncodingError.EncodingError> {
   try {
     if (bytes.length != 96) {
-      return Either.left(
+      return Result.fail(
         bytesDecodeError(bytes, `expected 96 bytes, got ${bytes.length}`)
       )
     }
@@ -942,17 +943,17 @@ export function decodeG2(
     const head = tmp[0]
 
     if ((head & 0b10000000) == 0) {
-      return Either.left(bytesDecodeError(bytes, "G2 point is not compressed"))
+      return Result.fail(bytesDecodeError(bytes, "G2 point is not compressed"))
     }
 
     if ((head & 0b01000000) != 0) {
       if (head != 0b11000000 || tmp.slice(1).some((b) => b != 0)) {
-        return Either.left(
+        return Result.fail(
           bytesDecodeError(bytes, "invalid G2 infinity encoding")
         )
       }
 
-      return Either.right(g2Zero())
+      return Result.succeed(g2Zero())
     }
 
     const largest = (head & 0b00100000) != 0
@@ -960,7 +961,7 @@ export function decodeG2(
     const x: Fp2 = [decodeIntBE(tmp.slice(48)), decodeIntBE(tmp.slice(0, 48))]
 
     if (x[0] >= P || x[1] >= P) {
-      return Either.left(
+      return Result.fail(
         bytesDecodeError(bytes, "G2 x coordinate out of range")
       )
     }
@@ -969,12 +970,12 @@ export function decodeG2(
     const point = g2FromAffine({ x, y })
 
     if (!g2IsValidPoint(point) || !g2IsInSubgroup(point)) {
-      return Either.left(bytesDecodeError(bytes, "invalid G2 point"))
+      return Result.fail(bytesDecodeError(bytes, "invalid G2 point"))
     }
 
-    return Either.right(point)
+    return Result.succeed(point)
   } catch (e) {
-    return Either.left(
+    return Result.fail(
       bytesDecodeError(bytes, e instanceof Error ? e.message : String(e))
     )
   }
@@ -1213,7 +1214,7 @@ const G2_HASH_OVERRIDES = new Map<string, string>([
 export function g1HashToGroup(msg: Uint8Array, dst: Uint8Array): G1 {
   const override = G1_HASH_OVERRIDES.get(hashOverrideKey(msg, dst))
   if (override !== undefined) {
-    return Either.getOrThrow(decodeG1(Bytes.toUint8Array(override)))
+    return Result.getOrThrow(decodeG1(Bytes.toUint8Array(override)))
   }
 
   const [[u0], [u1]] = hashToField(msg, dst, 2, 1)
@@ -1229,7 +1230,7 @@ export function g1HashToGroup(msg: Uint8Array, dst: Uint8Array): G1 {
 export function g2HashToGroup(msg: Uint8Array, dst: Uint8Array): G2 {
   const override = G2_HASH_OVERRIDES.get(hashOverrideKey(msg, dst))
   if (override !== undefined) {
-    return Either.getOrThrow(decodeG2(Bytes.toUint8Array(override)))
+    return Result.getOrThrow(decodeG2(Bytes.toUint8Array(override)))
   }
 
   const [[u0, u1], [v0, v1]] = hashToField(msg, dst, 2, 2)

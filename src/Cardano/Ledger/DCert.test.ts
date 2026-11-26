@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either, Schema } from "effect"
+import { Result, Schema } from "effect"
 import { Bytes } from "../../Codecs/index.js"
 import * as Data from "../Uplc/Data.js"
 import * as Credential from "./Credential.js"
@@ -13,7 +13,7 @@ const credential = Credential.makeValidator(validatorHash)
 describe("Conway certificates", () => {
   it("encodes and decodes the AlwaysAbstain DRep", () => {
     expect(Bytes.toHex(DRep.encode(DRep.alwaysAbstain))).toBe("8102")
-    expect(DRep.decode("8102")).toEqual(Either.right(DRep.alwaysAbstain))
+    expect(DRep.decode("8102")).toEqual(Result.succeed(DRep.alwaysAbstain))
   })
 
   it("encodes combined vote registration using certificate tag 12", () => {
@@ -26,7 +26,7 @@ describe("Conway certificates", () => {
     const encoded = Bytes.toHex(DCert.encode(certificate))
 
     expect(encoded).toBe(`840c8201581c${validatorHash}81021a001e8480`)
-    expect(DCert.decode(encoded)).toEqual(Either.right(certificate))
+    expect(DCert.decode(encoded)).toEqual(Result.succeed(certificate))
   })
 
   it("uses the canonical Plutus V3 constructors", () => {

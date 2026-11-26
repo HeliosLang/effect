@@ -1,6 +1,7 @@
-import { Effect, Either, Schema } from "effect"
+import { Effect, Result, Schema, SchemaGetter } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Network from "../Network/index.js"
 import * as Data from "../Uplc/Data.js"
 import * as Assets from "./Assets.js"
@@ -12,31 +13,33 @@ export const UTxO = Schema.Struct({
   output: TxOutput.TxOutput
 })
 
-export type UTxO = Schema.Schema.Type<typeof UTxO>
+export type UTxO = typeof UTxO.Type
 
-export const FromUplcData = Schema.transform(
+export const FromUplcData = schemaTransform(
   Data.EnumVariant(0, {
     ref: UTxORef.FromUplcData,
     output: TxOutput.FromUplcData
   }),
-  Schema.typeSchema(UTxO),
+  Schema.toType(UTxO),
   {
-    strict: true,
-    decode: ({ ref, output }): UTxO => ({ ref, output }),
-    encode: ({ ref, output }: UTxO) => ({ ref, output })
+    decode: SchemaGetter.transform(
+      ({ ref, output }): UTxO => ({ ref, output })
+    ),
+    encode: SchemaGetter.transform(({ ref, output }: UTxO) => ({ ref, output }))
   }
 )
 
-export const FromUplcDataV3 = Schema.transform(
+export const FromUplcDataV3 = schemaTransform(
   Data.EnumVariant(0, {
     ref: UTxORef.FromUplcDataV3,
     output: TxOutput.FromUplcData
   }),
-  Schema.typeSchema(UTxO),
+  Schema.toType(UTxO),
   {
-    strict: true,
-    decode: ({ ref, output }): UTxO => ({ ref, output }),
-    encode: ({ ref, output }: UTxO) => ({ ref, output })
+    decode: SchemaGetter.transform(
+      ({ ref, output }): UTxO => ({ ref, output })
+    ),
+    encode: SchemaGetter.transform(({ ref, output }: UTxO) => ({ ref, output }))
   }
 )
 
@@ -50,23 +53,23 @@ export function make(ref: UTxORef.UTxORef, output: TxOutput.TxOutput): UTxO {
 export const decode = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<UTxO | UTxORef.UTxORef> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
 
     if (
       yield* (yield* Cbor.decodeTupleLazy(stream.copy()))((bytes) =>
-        Either.right(Cbor.isBytes(bytes))
+        Result.succeed(Cbor.isBytes(bytes))
       )
     ) {
       return yield* UTxORef.decode(stream)
     } else if (
       yield* (yield* Cbor.decodeTupleLazy(stream.copy()))((bytes) =>
-        Either.right(Cbor.isTuple(bytes))
+        Result.succeed(Cbor.isTuple(bytes))
       )
     ) {
       return yield* decodeFull(stream)
     } else {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(stream, "unhandled UTxO encoding")
       )
     }
@@ -74,7 +77,7 @@ export const decode = (
 
 export const decodeFull = (bytes: Bytes.BytesLike): Cbor.DecodeResult<UTxO> =>
   Cbor.decodeTuple([UTxORef.decode, TxOutput.decode])(bytes).pipe(
-    Either.map(([id, output]) => make(id, output))
+    Result.map(([id, output]) => make(id, output))
   )
 
 export const encode = (options: { full?: boolean }) => (utxo: UTxO) => {

@@ -1,5 +1,6 @@
-import { Console, Effect, Either, Encoding } from "effect"
+import { Console, Effect, Result } from "effect"
 import { TaggedError } from "effect/Data"
+import { Hex } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as Crypto from "../../Crypto/index.js"
@@ -8,6 +9,7 @@ import { Cek, Data, Script } from "../Uplc/index.js"
 import * as Address from "./Address.js"
 import * as Assets from "./Assets.js"
 import * as Credential from "./Credential.js"
+import * as DatumHash from "./DatumHash.js"
 import * as DCert from "./DCert.js"
 import * as NativeScript from "./NativeScript.js"
 import * as PubKey from "./PubKey.js"
@@ -18,7 +20,6 @@ import * as Signature from "./Signature.js"
 import * as TxHash from "./TxHash.js"
 import * as TxOutput from "./TxOutput.js"
 import * as UTxO from "./UTxO.js"
-import * as DatumHash from "./DatumHash.js"
 
 /**
  * Schemas don't make much sense here, because txs will only be (de)serialized using CBOR
@@ -167,12 +168,14 @@ export const decode =
   (options: { trusted?: boolean } = {}) =>
   (bytes: Bytes.BytesLike) =>
     Effect.gen(function* () {
-      const [body, witnesses, isValid, metadata] = yield* Cbor.decodeTuple([
-        decodeUnresolvedBody,
-        decodeWitnesses,
-        Cbor.decodeBool,
-        Cbor.decodeNullOption(decodeMetadata)
-      ])(bytes)
+      const [body, witnesses, isValid, metadata] = yield* Effect.fromResult(
+        Cbor.decodeTuple([
+          decodeUnresolvedBody,
+          decodeWitnesses,
+          Cbor.decodeBool,
+          Cbor.decodeNullOption(decodeMetadata)
+        ])(bytes)
+      )
 
       const resolvedRefInputs = yield* UTxO.resolveAll(options)(body.refInputs)
 
@@ -229,7 +232,7 @@ export const encode =
   }
 
 const decodeUnresolvedBody = (bytes: Bytes.BytesLike) =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     let inputsEncodedAsSet = false
     let dcertsEncodedAsSet = false
     let collateralInputsEncodedAsSet = false
@@ -422,7 +425,7 @@ const encodeBody =
 const decodeWitnesses = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<Witnesses> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     let signaturesEncodedAsSet = false
     let nativeScriptsEncodedAsSet = false
     let v1ScriptsEncodedAsSet = false
@@ -575,7 +578,7 @@ const decodeMetadata = (
   return Cbor.decodeMap(
     Cbor.decodeIntAsNumber,
     decodeMetadataAttr
-  )(bytes).pipe(Either.map(Object.fromEntries))
+  )(bytes).pipe(Result.map(Object.fromEntries))
 }
 
 function encodeMetadata(metadata: Metadata): number[] {
@@ -604,9 +607,9 @@ const decodeMetadataAttr = (
     return Cbor.decodeMap(
       Cbor.decodeString,
       decodeMetadataAttr
-    )(stream).pipe(Either.map(Object.fromEntries))
+    )(stream).pipe(Result.map(Object.fromEntries))
   } else {
-    return Cbor.decodeInt(stream).pipe(Either.map(Number))
+    return Cbor.decodeInt(stream).pipe(Result.map(Number))
   }
 }
 
@@ -628,7 +631,7 @@ function encodeMetadataAttr(attr: MetadataAttr): number[] {
 }
 
 export function hash(tx: Tx): TxHash.TxHash {
-  return Encoding.encodeHex(
+  return Hex.encode(
     Crypto.Blake2b.hashSync(encodeBody({ full: false })(tx.body))
   ) as TxHash.TxHash
 }

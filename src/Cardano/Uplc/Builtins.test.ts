@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Bls12_381 from "../../Crypto/Bls12_381.js"
 import * as Builtins from "./Builtins.js"
@@ -47,12 +47,12 @@ describe("Uplc.Builtins.evalDivide()", () => {
   ]
 
   it("throws an error when dividing by 0", () => {
-    expect(Builtins.evalDivide(1n, 0n)._tag).toBe("Left")
+    expect(Builtins.evalDivide(1n, 0n)._tag).toBe("Failure")
   })
 
   testVector.forEach(({ a, b, c }) => {
     it(`${a}/${b} == ${c}`, () => {
-      const res = Either.getOrThrow(Builtins.evalDivide(a, b))
+      const res = Result.getOrThrow(Builtins.evalDivide(a, b))
 
       expect(res).toBe(c)
     })
@@ -118,18 +118,18 @@ describe("Uplc.Builtins.evalMod()", () => {
    * @returns
    */
   function modIntegerWithDivide(a: bigint, b: bigint): bigint {
-    const aOverB = Either.getOrThrow(Builtins.evalDivide(a, b))
+    const aOverB = Result.getOrThrow(Builtins.evalDivide(a, b))
     return a - aOverB * b
   }
 
   it("throws an error when second arg is 0", () => {
-    expect(Builtins.evalMod(1n, 0n)._tag).toBe("Left")
+    expect(Builtins.evalMod(1n, 0n)._tag).toBe("Failure")
   })
 
   testVector.forEach(({ a, b }) => {
     const expected = modIntegerWithDivide(a, b)
     it(`${a} mod ${b} == ${expected}`, () => {
-      const actual = Either.getOrThrow(Builtins.evalMod(a, b))
+      const actual = Result.getOrThrow(Builtins.evalMod(a, b))
 
       expect(actual).toBe(expected)
     })
@@ -176,12 +176,12 @@ describe("Uplc.Builtins.evalQuotient()", () => {
   ]
 
   it("throws an error when dividing by 0", () => {
-    expect(Builtins.evalQuotient(1n, 0n)._tag).toBe("Left")
+    expect(Builtins.evalQuotient(1n, 0n)._tag).toBe("Failure")
   })
 
   testVector.forEach(({ a, b, c }) => {
     it(`${a}/${b} == ${c}`, () => {
-      const res = Either.getOrThrow(Builtins.evalQuotient(a, b))
+      const res = Result.getOrThrow(Builtins.evalQuotient(a, b))
 
       expect(res).toBe(c)
     })
@@ -247,19 +247,19 @@ describe("Uplc.Builtins.evalRemainder()", () => {
    * @returns {bigint}
    */
   function remainderIntegerWithQuotient(a: bigint, b: bigint): bigint {
-    const aOverB = Either.getOrThrow(Builtins.evalQuotient(a, b))
+    const aOverB = Result.getOrThrow(Builtins.evalQuotient(a, b))
 
     return a - aOverB * b
   }
 
   it("throws an error when second arg is 0", () => {
-    expect(Builtins.evalRemainder(1n, 0n)._tag).toBe("Left")
+    expect(Builtins.evalRemainder(1n, 0n)._tag).toBe("Failure")
   })
 
   testVector.forEach(({ a, b }) => {
     const expected = remainderIntegerWithQuotient(a, b)
     it(`${a} quot ${b} == ${expected}`, () => {
-      const actual = Either.getOrThrow(Builtins.evalRemainder(a, b))
+      const actual = Result.getOrThrow(Builtins.evalRemainder(a, b))
 
       expect(actual).toBe(expected)
     })
@@ -328,7 +328,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
     name: string,
     args: readonly Value.Value[]
   ): Value.Value {
-    const result = Either.getOrThrow(callBuiltinEither(name, args))
+    const result = Result.getOrThrow(callBuiltinEither(name, args))
 
     if (result._tag != "Const") {
       throw new Error(`expected '${name}' to return a constant`)
@@ -378,7 +378,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
   function g1Value(hex: string): Value.Bls12_381_G1Element {
     return {
       g1Element: Value.g1ToTuple(
-        Either.getOrThrow(Bls12_381.decodeG1(bytes(hex)))
+        Result.getOrThrow(Bls12_381.decodeG1(bytes(hex)))
       )
     }
   }
@@ -386,7 +386,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
   function g2Value(hex: string): Value.Bls12_381_G2Element {
     return {
       g2Element: Value.g2ToTuple(
-        Either.getOrThrow(Bls12_381.decodeG2(bytes(hex)))
+        Result.getOrThrow(Bls12_381.decodeG2(bytes(hex)))
       )
     }
   }
@@ -607,7 +607,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
 
     expect(
       callBuiltinEither(builtinName, [bytes("3f"), bytes(dstLen256)])._tag
-    ).toBe("Left")
+    ).toBe("Failure")
   })
 
   it("copies conformance: bls12_381_G2_hashToGroup/hash", () => {
@@ -721,7 +721,9 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
   ])(
     "rejects Plutus out-of-bounds scalar: %s",
     (builtinName, scalar, point) => {
-      expect(callBuiltinEither(builtinName, [scalar, point])._tag).toBe("Left")
+      expect(callBuiltinEither(builtinName, [scalar, point])._tag).toBe(
+        "Failure"
+      )
     }
   )
 
@@ -747,7 +749,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
       "8bd83699f607412448d202d948bb111badd456d68086ff9a5906ea3b2cda4111d3638391f7a7b153eea77ab47215d6fe13b350f59f884c6e31ac087239d9145b816424cba2c8bcb7b3ed7e19638089d91e5c9136d2aefc8da165284b42229a70"
     ]
   ])("copies conformance: %s", (_name, builtinName, input) => {
-    expect(callBuiltinEither(builtinName, [bytes(input)])._tag).toBe("Left")
+    expect(callBuiltinEither(builtinName, [bytes(input)])._tag).toBe("Failure")
   })
 
   it.each([
@@ -892,7 +894,7 @@ describe("Uplc.Builtins BLS12-381 V3", () => {
     (builtinName, scalar, points) => {
       expect(
         callBuiltinEither(builtinName, [intList([scalar]), points])._tag
-      ).toBe("Left")
+      ).toBe("Failure")
     }
   )
 

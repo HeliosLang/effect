@@ -1,6 +1,6 @@
 import { Context, Effect } from "effect"
 import type { Tx } from "../Ledger/Tx.js"
-import { ConnectionError, UnexpectedFormat, SubmitTxFailed } from "./errors.js"
+import { ConnectionError, SubmitTxFailed, UnexpectedFormat } from "./errors.js"
 
 /**
  * The Submit endpoint returns a potentially mutated tx,
@@ -12,9 +12,9 @@ import { ConnectionError, UnexpectedFormat, SubmitTxFailed } from "./errors.js"
  * The disadvantage of this is that the response is up to 16 kB in size,
  *   but transaction submissions are much rarer than read operations, so this is probably only a minor inconvenience
  */
-export class Submit extends Context.Tag("Cardano.Network.Submit")<
+export class Submit extends Context.Service<
   Submit,
   (
     tx: Tx
   ) => Effect.Effect<Tx, ConnectionError | UnexpectedFormat | SubmitTxFailed>
->() {}
+>()("Cardano.Network.Submit") {}

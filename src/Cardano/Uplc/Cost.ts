@@ -1,18 +1,18 @@
-import { Either, Schema } from "effect"
+import { Result, Schema } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import type { Builtin } from "./Builtins.js"
 
 export const Cost = Schema.Struct({
-  cpu: Schema.BigIntFromSelf,
-  mem: Schema.BigIntFromSelf
+  cpu: Schema.BigInt,
+  mem: Schema.BigInt
 })
 
-export type Cost = Schema.Schema.Type<typeof Cost>
+export type Cost = typeof Cost.Type
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Cost> =>
   Cbor.decodeTuple([Cbor.decodeInt, Cbor.decodeInt])(bytes).pipe(
-    Either.map(([mem, cpu]) => ({ cpu, mem }))
+    Result.map(([mem, cpu]) => ({ cpu, mem }))
   )
 
 export function encode(cost: Cost): number[] {
@@ -23,14 +23,14 @@ export type Breakdown = {
   [name: string]: Cost & { count: number }
 }
 
-const Param = Schema.Number.pipe(Schema.int())
+const Param = Schema.Number.pipe(Schema.check(Schema.isInt()))
 
 /**
  * V1 has 166 cost-params, V2 has 175 cost-params, and Van Rossem V3 has 350.
  */
-const Params = Schema.Array(Param).pipe(Schema.minItems(166))
+const Params = Schema.Array(Param).pipe(Schema.check(Schema.isMinLength(166)))
 
-type Params = Schema.Schema.Type<typeof Params>
+type Params = typeof Params.Type
 
 export interface Model {
   readonly applyTerm: Cost
@@ -388,9 +388,7 @@ export const LinearXY =
     const slopeY = getParamOrThrow(params, slopeYId)
 
     return (argSizes: number[]) =>
-      intercept +
-      slopeX * BigInt(argSizes[0]) +
-      slopeY * BigInt(argSizes[1])
+      intercept + slopeX * BigInt(argSizes[0]) + slopeY * BigInt(argSizes[1])
   }
 
 export const InteractionXY =

@@ -39,12 +39,11 @@ export const Params = Schema.Struct({
   collateralUTXO: Schema.optional(UTxORef.UTxORef)
 })
 
-export type Params = Schema.Schema.Type<typeof Params>
+export type Params = typeof Params.Type
 
-export class params extends Context.Tag("Cardano.Network.Params.params")<
-  params,
-  Params
->() {}
+export class params extends Context.Service<params, Params>()(
+  "Cardano.Network.Params.params"
+) {}
 
 /**
  * Calculates the time (in milliseconds in 01/01/1970) associated with a given slot number.

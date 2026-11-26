@@ -19,7 +19,7 @@ export interface TxsArgs {
  *
  * TODO: add filtering by AssetClass
  */
-export class Txs extends Context.Tag("Cardano.Network.Txs")<
+export class Txs extends Context.Service<
   Txs,
   (args: TxsArgs) => Effect.Effect<
     {
@@ -30,4 +30,4 @@ export class Txs extends Context.Tag("Cardano.Network.Txs")<
     }[],
     ConnectionError | UnexpectedFormat
   >
->() {}
+>()("Cardano.Network.Txs") {}

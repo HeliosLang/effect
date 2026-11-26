@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Result } from "effect"
 import { toHex } from "./Bytes.js"
 import * as Float from "./Float.js"
 
@@ -28,17 +28,17 @@ describe("Float.decodeFloat16()", () => {
   testVector.forEach(([bytes, f]) => {
     it(`decodes #${toHex(bytes)} as ${f}`, () => {
       expect(
-        Either.map(Float.decodeFloat16(bytes), (x) => x.toExponential(7))
-      ).toEqual(Either.right(f.toExponential(7)))
+        Result.map(Float.decodeFloat16(bytes), (x) => x.toExponential(7))
+      ).toEqual(Result.succeed(f.toExponential(7)))
     })
   })
 
   it("fails for more than 2 input bytes", () => {
-    expect(Float.decodeFloat16([0, 0, 0])._tag).toBe("Left")
+    expect(Float.decodeFloat16([0, 0, 0])._tag).toBe("Failure")
   })
 
   it("fails for less than 2 input bytes", () => {
-    expect(Float.decodeFloat16([0])._tag).toBe("Left")
+    expect(Float.decodeFloat16([0])._tag).toBe("Failure")
   })
 })
 

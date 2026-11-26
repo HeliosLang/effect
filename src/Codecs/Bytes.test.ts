@@ -65,7 +65,7 @@ describe("Bytes.Stream", () => {
     it("returns 255 when peeking a single byte", () => {
       const bs = Bytes.makeStream({ bytes: [255] })
 
-      expect(Effect.runSync(bs.peekOne())).toBe(255)
+      expect(Effect.runSync(Effect.fromResult(bs.peekOne()))).toBe(255)
     })
 
     it("returns Uint8Array([255]) when inspecting all bytes", () => {
@@ -83,7 +83,7 @@ describe("Bytes.Stream", () => {
     it(`returns 255 when shifting a single byte`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(Effect.runSync(bs.shiftOne())).toBe(255)
+      expect(Effect.runSync(Effect.fromResult(bs.shiftOne()))).toBe(255)
       expect(bs.pos).toBe(1)
       expect(bs.shiftRemaining()).toEqual([])
     })
@@ -97,64 +97,66 @@ describe("Bytes.Stream", () => {
 
     it("fails after shifting two bytes", () => {
       const bs = Bytes.makeStream([255])
-      Effect.runSync(bs.shiftOne())
+      Effect.runSync(Effect.fromResult(bs.shiftOne()))
 
-      expect(() => Effect.runSync(bs.shiftOne())).toThrow()
+      expect(() => Effect.runSync(Effect.fromResult(bs.shiftOne()))).toThrow()
     })
 
     it("after shifting a single byte, fails when peeking", () => {
       const bs = Bytes.makeStream([255])
-      Effect.runSync(bs.shiftOne())
+      Effect.runSync(Effect.fromResult(bs.shiftOne()))
 
-      expect(() => Effect.runSync(bs.peekOne())).toThrow()
+      expect(() => Effect.runSync(Effect.fromResult(bs.peekOne()))).toThrow()
     })
 
     it(`returns [255] when calling shiftMany(1)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(Effect.runSync(bs.shiftMany(1))).toEqual([255])
+      expect(Effect.runSync(Effect.fromResult(bs.shiftMany(1)))).toEqual([255])
     })
 
     it(`returns [] when calling shiftMany(0)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(Effect.runSync(bs.shiftMany(0))).toEqual([])
+      expect(Effect.runSync(Effect.fromResult(bs.shiftMany(0)))).toEqual([])
     })
 
     it(`fails when calling shiftMany(-1)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(() => Effect.runSync(bs.shiftMany(-1))).toThrow()
+      expect(() =>
+        Effect.runSync(Effect.fromResult(bs.shiftMany(-1)))
+      ).toThrow()
     })
 
     it(`fails when calling shiftMany(2)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(() => Effect.runSync(bs.shiftMany(2))).toThrow()
+      expect(() => Effect.runSync(Effect.fromResult(bs.shiftMany(2)))).toThrow()
     })
 
     it(`returns [255] when calling peekMany(1)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(Effect.runSync(bs.peekMany(1))).toEqual([255])
+      expect(Effect.runSync(Effect.fromResult(bs.peekMany(1)))).toEqual([255])
     })
 
     it(`returns [] when calling peekMany(0)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(Effect.runSync(bs.peekMany(0))).toEqual([])
+      expect(Effect.runSync(Effect.fromResult(bs.peekMany(0)))).toEqual([])
     })
 
     it(`fails when calling peekMany(-1)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(() => Effect.runSync(bs.peekMany(-1))).toThrow()
+      expect(() => Effect.runSync(Effect.fromResult(bs.peekMany(-1)))).toThrow()
     })
 
     it(`fails when calling peekMany(2)`, () => {
       const bs = Bytes.makeStream([255])
 
-      expect(() => Effect.runSync(bs.peekMany(2))).toThrow()
+      expect(() => Effect.runSync(Effect.fromResult(bs.peekMany(2)))).toThrow()
     })
   })
 
@@ -162,7 +164,7 @@ describe("Bytes.Stream", () => {
     it("returns 255 when peeking a single byte", () => {
       const bs = Bytes.makeStream([255])
 
-      expect(Effect.runSync(bs.peekOne())).toBe(255)
+      expect(Effect.runSync(Effect.fromResult(bs.peekOne()))).toBe(255)
     })
   })
 
@@ -170,7 +172,7 @@ describe("Bytes.Stream", () => {
     it("returns 255 when peeking a single byte", () => {
       const bs = Bytes.makeStream([255]).copy()
 
-      expect(Effect.runSync(bs.peekOne())).toBe(255)
+      expect(Effect.runSync(Effect.fromResult(bs.peekOne()))).toBe(255)
     })
   })
 
@@ -178,7 +180,7 @@ describe("Bytes.Stream", () => {
     it("returns 255 when peeking a single byte", () => {
       const bs = Bytes.makeStream(Uint8Array.from([255]))
 
-      expect(Effect.runSync(bs.peekOne())).toBe(255)
+      expect(Effect.runSync(Effect.fromResult(bs.peekOne()))).toBe(255)
     })
   })
 
@@ -187,7 +189,7 @@ describe("Bytes.Stream", () => {
       const bs = Bytes.makeStream({
         bytes: Bytes.makeStream([255])
       })
-      expect(Effect.runSync(bs.peekOne())).toBe(255)
+      expect(Effect.runSync(Effect.fromResult(bs.peekOne()))).toBe(255)
     })
   })
 

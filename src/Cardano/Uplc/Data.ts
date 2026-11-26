@@ -1,30 +1,37 @@
-import { Effect, Either, Encoding, ParseResult, Schema } from "effect"
+import {
+  Effect,
+  Option as EffectOption,
+  Result,
+  Schema,
+  SchemaGetter,
+  SchemaIssue
+} from "effect"
+import { Hex as HexEncoding } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import {
   decode as decodeUtf8,
   encode as encodeUtf8
 } from "../../Codecs/Utf8.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 
 const SuspendedDataFromJSON = Schema.suspend(
-  (): Schema.Schema<Data, DataJSON> => DataFromJSON
+  (): Schema.Codec<Data, DataJSON> => DataFromJSON
 )
 
-const SuspendedData = Schema.suspend((): Schema.Schema<Data, Data> => Data)
+const SuspendedData = Schema.suspend((): Schema.Codec<Data, Data> => Data)
 
 export const ByteArrayDataFromJSON = Schema.Struct({
   bytes: Schema.Uint8ArrayFromHex
 })
 
 export const ByteArrayData = Schema.Struct({
-  bytes: Schema.Uint8ArrayFromSelf
+  bytes: Schema.Uint8Array
 })
 
-export type ByteArrayData = Schema.Schema.Type<typeof ByteArrayData>
+export type ByteArrayData = typeof ByteArrayData.Type
 
-export type ByteArrayDataJSON = Schema.Schema.Encoded<
-  typeof ByteArrayDataFromJSON
->
+export type ByteArrayDataJSON = typeof ByteArrayDataFromJSON.Encoded
 
 export function makeByteArrayData(
   bytes: string | number[] | Uint8Array
@@ -38,16 +45,19 @@ export function makeByteArrayData(
  * Cannot used Branded types due Schema issues.
  */
 export const IntDataFromJSON = Schema.Struct({
-  int: Schema.BigIntFromNumber
+  int: schemaTransform(Schema.Number.check(Schema.isInt()), Schema.BigInt, {
+    decode: SchemaGetter.transform((n) => globalThis.BigInt(n)),
+    encode: SchemaGetter.transform((n) => Number(n))
+  })
 })
 
 export const IntData = Schema.Struct({
-  int: Schema.BigIntFromSelf
+  int: Schema.BigInt
 })
 
-export type IntData = Schema.Schema.Type<typeof IntData>
+export type IntData = typeof IntData.Type
 
-export type IntDataJSON = Schema.Schema.Encoded<typeof IntDataFromJSON>
+export type IntDataJSON = typeof IntDataFromJSON.Encoded
 
 export function makeIntData(value: number | bigint): IntData {
   if (value === undefined) {
@@ -160,21 +170,21 @@ export function makeConstrData(
   }
 }
 
-export const DataFromJSON = Schema.Union(
+export const DataFromJSON = Schema.Union([
   ByteArrayDataFromJSON,
   IntDataFromJSON,
   ListDataFromJSON,
   MapDataFromJSON,
   ConstrDataFromJSON
-)
+])
 
-export const Data = Schema.Union(
+export const Data = Schema.Union([
   ByteArrayData,
   IntData,
   ListData,
   MapData,
   ConstrData
-)
+])
 
 /**
  * Must be defined explicitly to avoid circular reference problems
@@ -197,17 +207,17 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Data> => {
   const stream = Bytes.makeStream(bytes)
 
   if (Cbor.isList(stream)) {
-    return Cbor.decodeList(decode)(stream).pipe(Either.map(makeListData))
+    return Cbor.decodeList(decode)(stream).pipe(Result.map(makeListData))
   } else if (Cbor.isBytes(stream)) {
-    return Cbor.decodeBytes(stream).pipe(Either.map(makeByteArrayData))
+    return Cbor.decodeBytes(stream).pipe(Result.map(makeByteArrayData))
   } else if (Cbor.isMap(stream)) {
-    return Cbor.decodeMap(decode, decode)(stream).pipe(Either.map(makeMapData))
+    return Cbor.decodeMap(decode, decode)(stream).pipe(Result.map(makeMapData))
   } else if (Cbor.isConstr(stream)) {
     return Cbor.decodeConstr(decode)(stream).pipe(
-      Either.map(([tag, fields]) => makeConstrData(tag, fields))
+      Result.map(([tag, fields]) => makeConstrData(tag, fields))
     )
   } else {
-    return Cbor.decodeInt(stream).pipe(Either.map(makeIntData))
+    return Cbor.decodeInt(stream).pipe(Result.map(makeIntData))
   }
 }
 
@@ -337,46 +347,48 @@ export function log2i(x: bigint): number {
   return p
 }
 
-const BigInt$ = Schema.transformOrFail(Data, Schema.BigIntFromSelf, {
-  strict: true,
-  decode: (data) => {
+const BigInt$ = schemaTransform(Data, Schema.BigInt, {
+  decode: SchemaGetter.transformEffect((data) => {
     if ("int" in data) {
-      return ParseResult.succeed(data.int)
+      return Effect.succeed(data.int)
     } else {
-      return ParseResult.fail(
-        new ParseResult.Unexpected(data, "expected IntData")
+      return Effect.fail(
+        new SchemaIssue.InvalidValue({ message: "expected IntData" }, data)
       )
     }
-  },
-  encode: (value) => ParseResult.succeed({ int: value })
+  }),
+  encode: SchemaGetter.transformEffect((value) =>
+    Effect.succeed({ int: value })
+  )
 })
 
 export { BigInt$ as BigInt }
 
-export const Int = Schema.transformOrFail(Data, Schema.Int, {
-  strict: true,
-  decode: (data) => {
+export const Int = schemaTransform(Data, Schema.Int, {
+  decode: SchemaGetter.transformEffect((data) => {
     if ("int" in data) {
-      return ParseResult.succeed(Number(data.int))
+      return Effect.succeed(Number(data.int))
     } else {
-      return ParseResult.fail(
-        new ParseResult.Unexpected(data, "expected IntData")
+      return Effect.fail(
+        new SchemaIssue.InvalidValue({ message: "expected IntData" }, data)
       )
     }
-  },
-  encode: (value) => {
+  }),
+  encode: SchemaGetter.transformEffect((value) => {
     if (!Number.isFinite(value)) {
-      return ParseResult.fail(new ParseResult.Unexpected(value, "not finite"))
+      return Effect.fail(
+        new SchemaIssue.InvalidValue({ message: "not finite" }, value)
+      )
     }
 
     if (value % 1.0 != 0) {
-      return ParseResult.fail(
-        new ParseResult.Unexpected(value, "not an integer")
+      return Effect.fail(
+        new SchemaIssue.InvalidValue({ message: "not an integer" }, value)
       )
     }
 
-    return ParseResult.succeed({ int: BigInt(Math.round(value)) })
-  }
+    return Effect.succeed({ int: BigInt(Math.round(value)) })
+  })
 })
 
 export const Real = (decimals: number = 6) => {
@@ -386,127 +398,138 @@ export const Real = (decimals: number = 6) => {
 
   const precision = Math.pow(10, decimals)
 
-  return Schema.transformOrFail(Data, Schema.Number, {
-    strict: true,
-    decode: (data) => {
+  return schemaTransform(Data, Schema.Number, {
+    decode: SchemaGetter.transformEffect((data) => {
       if ("int" in data) {
-        return ParseResult.succeed(Number(data.int) / precision)
+        return Effect.succeed(Number(data.int) / precision)
       } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected IntData")
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "expected IntData" }, data)
         )
       }
-    },
-    encode: (value) => {
+    }),
+    encode: SchemaGetter.transformEffect((value) => {
       if (!Number.isFinite(value)) {
-        return ParseResult.fail(new ParseResult.Unexpected(value, "NaN"))
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "NaN" }, value)
+        )
       }
 
-      return ParseResult.succeed({ int: BigInt(Math.round(value * precision)) })
-    }
+      return Effect.succeed({ int: BigInt(Math.round(value * precision)) })
+    })
   })
 }
 
-export const ByteArray = Schema.transformOrFail(
-  Data,
-  Schema.Uint8ArrayFromSelf,
-  {
-    strict: true,
-    decode: (data) => {
-      if ("bytes" in data) {
-        return ParseResult.succeed(data.bytes)
-      } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected ByteArrayData")
-        )
-      }
-    },
-    encode: (hex) => ParseResult.succeed({ bytes: hex })
-  }
-)
-
-export const Hex = Schema.transformOrFail(Data, Schema.String, {
-  strict: true,
-  decode: (data) => {
+export const ByteArray = schemaTransform(Data, Schema.Uint8Array, {
+  decode: SchemaGetter.transformEffect((data) => {
     if ("bytes" in data) {
-      return ParseResult.succeed(Encoding.encodeHex(data.bytes))
+      return Effect.succeed(data.bytes)
     } else {
-      return ParseResult.fail(
-        new ParseResult.Unexpected(data, "expected ByteArrayData")
+      return Effect.fail(
+        new SchemaIssue.InvalidValue(
+          { message: "expected ByteArrayData" },
+          data
+        )
       )
     }
-  },
-  encode: (hex) =>
-    Encoding.decodeHex(hex).pipe(
+  }),
+  encode: SchemaGetter.transformEffect((hex) => Effect.succeed({ bytes: hex }))
+})
+
+export const Hex = schemaTransform(Data, Schema.String, {
+  decode: SchemaGetter.transformEffect((data) => {
+    if ("bytes" in data) {
+      return Effect.succeed(HexEncoding.encode(data.bytes))
+    } else {
+      return Effect.fail(
+        new SchemaIssue.InvalidValue(
+          { message: "expected ByteArrayData" },
+          data
+        )
+      )
+    }
+  }),
+  encode: SchemaGetter.transformEffect((hex) =>
+    Effect.fromResult(HexEncoding.decode(hex)).pipe(
       Effect.map((bs) => ({ bytes: bs })),
       Effect.mapError(
-        (_e) => new ParseResult.Unexpected(hex, "invalid Hex string")
+        (_e) =>
+          new SchemaIssue.InvalidValue({ message: "invalid Hex string" }, hex)
       )
     )
+  )
 })
 
 export const Option = <SomeType>(
-  someSchema: Schema.Schema<SomeType, Schema.Schema.Encoded<typeof Data>>
+  someSchema: Schema.Codec<SomeType, typeof Data.Encoded>
 ) =>
-  Schema.transformOrFail(Data, Schema.Option(someSchema), {
-    strict: true,
-    decode: (data) => {
-      if ("fields" in data) {
-        if (data.constructor == 0) {
-          if (data.fields.length < 1) {
-            return ParseResult.fail(
-              new ParseResult.Unexpected(
-                data,
-                "expected at least one field in ConstrData"
+  schemaTransform(Data, Schema.Option(someSchema), {
+    decode: SchemaGetter.transformEffect(
+      (data): Effect.Effect<EffectOption.Option<Data>, SchemaIssue.Issue> => {
+        if ("fields" in data) {
+          if (data.constructor == 0) {
+            if (data.fields.length < 1) {
+              return Effect.fail(
+                new SchemaIssue.InvalidValue(
+                  { message: "expected at least one field in ConstrData" },
+                  data
+                )
+              )
+            }
+
+            return Effect.succeed(EffectOption.some(data.fields[0]))
+          } else if (data.constructor == 1) {
+            return Effect.succeed(EffectOption.none())
+          } else {
+            return Effect.fail(
+              new SchemaIssue.InvalidValue(
+                { message: "expected ConstrData with tag 0 or 1" },
+                data
               )
             )
           }
-
-          return ParseResult.succeed({
-            _tag: "Some" as const,
-            value: data.fields[0]
-          })
-        } else if (data.constructor == 1) {
-          return ParseResult.succeed({ _tag: "None" as const })
         } else {
-          return ParseResult.fail(
-            new ParseResult.Unexpected(
-              data,
-              "expected ConstrData with tag 0 or 1"
+          return Effect.fail(
+            new SchemaIssue.InvalidValue(
+              { message: "expected ConstrData" },
+              data
             )
           )
         }
-      } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected ConstrData")
-        )
       }
-    },
-    encode: (value) => {
+    ),
+    encode: SchemaGetter.transformEffect((value) => {
       if (value._tag == "None") {
-        return ParseResult.succeed({ constructor: 1, fields: [] })
+        return Effect.succeed({ constructor: 1, fields: [] })
       } else {
-        return ParseResult.succeed({ constructor: 0, fields: [value.value] })
+        return Effect.succeed({ constructor: 0, fields: [value.value] })
       }
-    }
+    })
   })
 
-const String$ = Schema.transformOrFail(Data, Schema.String, {
-  strict: true,
-  decode: (data) => {
+const String$ = schemaTransform(Data, Schema.String, {
+  decode: SchemaGetter.transformEffect((data) => {
     if ("bytes" in data) {
-      return decodeUtf8(data.bytes).pipe(
+      return Effect.fromResult(decodeUtf8(data.bytes)).pipe(
         Effect.mapError((e) => {
-          return new ParseResult.Unexpected(data.bytes, e.message)
+          return new SchemaIssue.InvalidValue(
+            { message: e.message },
+            data.bytes
+          )
         })
       )
     } else {
-      return ParseResult.fail(
-        new ParseResult.Unexpected(data, "expected ByteArrayData")
+      return Effect.fail(
+        new SchemaIssue.InvalidValue(
+          { message: "expected ByteArrayData" },
+          data
+        )
       )
     }
-  },
-  encode: (s) => ParseResult.succeed({ bytes: encodeUtf8(s) })
+  }),
+  encode: SchemaGetter.transformEffect((s) =>
+    Effect.succeed({ bytes: encodeUtf8(s) })
+  )
 })
 
 export { String$ as String }
@@ -514,102 +537,91 @@ export { String$ as String }
 export const LiteralString = <T extends string>(value: T) => {
   const valueBytes = encodeUtf8(value)
 
-  return Schema.transformOrFail(Data, Schema.Literal(value), {
-    strict: true,
-    decode: (data) => {
+  return schemaTransform(Data, Schema.Literal(value), {
+    decode: SchemaGetter.transformEffect((data) => {
       if ("bytes" in data) {
         if (
           data.bytes.length == valueBytes.length &&
           data.bytes.every((b, i) => b == valueBytes[i])
         ) {
-          return ParseResult.succeed(value)
+          return Effect.succeed(value)
         } else {
-          return ParseResult.fail(
-            new ParseResult.Unexpected(data, `expected '${value}'`)
+          return Effect.fail(
+            new SchemaIssue.InvalidValue(
+              { message: `expected '${value}'` },
+              data
+            )
           )
         }
       } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected ByteArrayData")
+        return Effect.fail(
+          new SchemaIssue.InvalidValue(
+            { message: "expected ByteArrayData" },
+            data
+          )
         )
       }
-    },
-    encode: (s) => ParseResult.succeed({ bytes: encodeUtf8(s) })
+    }),
+    encode: SchemaGetter.transformEffect((s) =>
+      Effect.succeed({ bytes: encodeUtf8(s) })
+    )
   })
 }
 
 const Array$ = <ItemType, ContextType>(
-  itemSchema: Schema.Schema<
-    ItemType,
-    Schema.Schema.Encoded<typeof Data>,
-    ContextType
-  >
+  itemSchema: Schema.Codec<ItemType, typeof Data.Encoded, ContextType>
 ) =>
-  Schema.transformOrFail(Data, Schema.Array(itemSchema), {
-    strict: true,
-    decode: (data) => {
+  schemaTransform(Data, Schema.Array(itemSchema), {
+    decode: SchemaGetter.transformEffect((data) => {
       if ("list" in data) {
-        return ParseResult.succeed(data.list)
+        return Effect.succeed(data.list)
       } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected ListData")
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "expected ListData" }, data)
         )
       }
-    },
-    encode: (items) => ParseResult.succeed({ list: items })
+    }),
+    encode: SchemaGetter.transformEffect((items) =>
+      Effect.succeed({ list: items })
+    )
   })
 
 export { Array$ as Array }
 
 export const PairArray = <KeyType, ValueType, KeyContextType, ValueContextType>(
-  keySchema: Schema.Schema<
-    KeyType,
-    Schema.Schema.Encoded<typeof Data>,
-    KeyContextType
-  >,
-  valueSchema: Schema.Schema<
-    ValueType,
-    Schema.Schema.Encoded<typeof Data>,
-    ValueContextType
-  >
+  keySchema: Schema.Codec<KeyType, typeof Data.Encoded, KeyContextType>,
+  valueSchema: Schema.Codec<ValueType, typeof Data.Encoded, ValueContextType>
 ) =>
-  Schema.transformOrFail(
-    Data,
-    Schema.Array(Schema.Tuple(keySchema, valueSchema)),
-    {
-      strict: true,
-      decode: (data) => {
-        if ("map" in data) {
-          return ParseResult.succeed(
-            data.map.map(({ k, v }) => [k, v] as const)
-          )
-        } else {
-          return ParseResult.fail(
-            new ParseResult.Unexpected(data, "expected MapData")
-          )
-        }
-      },
-      encode: (pairs) =>
-        ParseResult.succeed({ map: pairs.map(([k, v]) => ({ k, v })) })
-    }
-  )
+  schemaTransform(Data, Schema.Array(Schema.Tuple([keySchema, valueSchema])), {
+    decode: SchemaGetter.transformEffect((data) => {
+      if ("map" in data) {
+        return Effect.succeed(data.map.map(({ k, v }) => [k, v] as const))
+      } else {
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "expected MapData" }, data)
+        )
+      }
+    }),
+    encode: SchemaGetter.transformEffect((pairs) =>
+      Effect.succeed({ map: pairs.map(([k, v]) => ({ k, v })) })
+    )
+  })
 
 export const Struct = <
-  FieldTypes extends { [fieldName: string]: Schema.Schema<any, Data> }
+  FieldTypes extends { [fieldName: string]: Schema.Codec<any, Data> }
 >(
   fields: FieldTypes
 ) =>
-  Schema.transformOrFail(Data, Schema.Struct(fields), {
-    strict: true,
-    decode: (data) => {
+  schemaTransform(Data, Schema.Struct(fields), {
+    decode: SchemaGetter.transformEffect((data) => {
       if ("list" in data) {
         return Effect.all(
           Object.entries(fields).map(([fieldName], i) => {
             if (i >= data.list.length) {
               return Effect.fail(
-                new ParseResult.Unexpected(
-                  data,
-                  `expected at least ${i + 1} entries in ListData`
+                new SchemaIssue.InvalidValue(
+                  { message: `expected at least ${i + 1} entries in ListData` },
+                  data
                 )
               )
             }
@@ -620,22 +632,23 @@ export const Struct = <
           })
         ).pipe(Effect.map(Object.fromEntries))
       } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected ListData")
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "expected ListData" }, data)
         )
       }
-    },
-    encode: (fields) => ParseResult.succeed({ list: Object.values(fields) })
+    }),
+    encode: SchemaGetter.transformEffect((fields) =>
+      Effect.succeed({ list: Object.values(fields) })
+    )
   })
 
 export const StructFromMap = <
-  FieldTypes extends { [fieldName: string]: Schema.Schema<any, Data> }
+  FieldTypes extends { [fieldName: string]: Schema.Codec<any, Data> }
 >(
   fields: FieldTypes
 ) =>
-  Schema.transformOrFail(Data, Schema.Struct(fields), {
-    strict: true,
-    decode: (data) => {
+  schemaTransform(Data, Schema.Struct(fields), {
+    decode: SchemaGetter.transformEffect((data) => {
       if ("map" in data) {
         return Effect.all(
           Object.entries(fields).map(([fieldName]) => {
@@ -649,9 +662,9 @@ export const StructFromMap = <
 
             if (!pairData) {
               return Effect.fail(
-                new ParseResult.Unexpected(
-                  data,
-                  `couldn't find field '${fieldName}' in MapData`
+                new SchemaIssue.InvalidValue(
+                  { message: `couldn't find field '${fieldName}' in MapData` },
+                  data
                 )
               )
             }
@@ -660,35 +673,35 @@ export const StructFromMap = <
           })
         ).pipe(Effect.map(Object.fromEntries))
       } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected MapData")
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "expected MapData" }, data)
         )
       }
-    },
-    encode: (fields) =>
-      ParseResult.succeed({
+    }),
+    encode: SchemaGetter.transformEffect((fields) =>
+      Effect.succeed({
         map: Object.entries(fields).map(([key, field]) => ({
           k: { bytes: encodeUtf8(key) },
           v: field as Data
         }))
       })
+    )
   })
 
 export const EnumVariant = <
-  FieldTypes extends { [fieldName: string]: Schema.Schema<any, Data, any> }
+  FieldTypes extends { [fieldName: string]: Schema.Codec<any, Data, any, any> }
 >(
   tag: number | bigint,
   fields: FieldTypes
 ) =>
-  Schema.transformOrFail(Data, Schema.Struct(fields), {
-    strict: true,
-    decode: (data) => {
+  schemaTransform(Data, Schema.Struct(fields), {
+    decode: SchemaGetter.transformEffect((data) => {
       if ("fields" in data) {
         if (data.constructor != Number(tag)) {
-          return ParseResult.fail(
-            new ParseResult.Unexpected(
-              data,
-              `expected ConstrData with constructor tag ${tag}`
+          return Effect.fail(
+            new SchemaIssue.InvalidValue(
+              { message: `expected ConstrData with constructor tag ${tag}` },
+              data
             )
           )
         }
@@ -697,9 +710,11 @@ export const EnumVariant = <
           Object.entries(fields).map(([fieldName], i) => {
             if (i >= data.fields.length) {
               return Effect.fail(
-                new ParseResult.Unexpected(
-                  data,
-                  `expected at least ${i + 1} entries in ConstrData`
+                new SchemaIssue.InvalidValue(
+                  {
+                    message: `expected at least ${i + 1} entries in ConstrData`
+                  },
+                  data
                 )
               )
             }
@@ -710,40 +725,39 @@ export const EnumVariant = <
           })
         ).pipe(Effect.map(Object.fromEntries))
       } else {
-        return ParseResult.fail(
-          new ParseResult.Unexpected(data, "expected ConstrData")
+        return Effect.fail(
+          new SchemaIssue.InvalidValue({ message: "expected ConstrData" }, data)
         )
       }
-    },
+    }),
     // the encodedFields aren't necessarily in the correct order
-    encode: (encodedFields: Record<string, any>) =>
-      ParseResult.succeed({
+    encode: SchemaGetter.transformEffect((encodedFields: Record<string, any>) =>
+      Effect.succeed({
         constructor: Number(tag),
         fields: Object.keys(fields).map((key) => {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-return
           return encodedFields[key]
         })
       })
+    )
   })
 
 type EnumUnionTypeInternal<
   VariantName,
   VariantTypes extends {
     [variantName: string]: {
-      [fieldName: string]: Schema.Schema<any, Data, any>
+      [fieldName: string]: Schema.Codec<any, Data, any, any>
     }
   }
 > = VariantName extends string
   ? { _tag: VariantName } & {
-      [FieldName in keyof VariantTypes[VariantName]]: Schema.Schema.Type<
-        VariantTypes[VariantName][FieldName]
-      >
+      [FieldName in keyof VariantTypes[VariantName]]: VariantTypes[VariantName][FieldName]["Type"]
     }
   : never
 type EnumUnionType<
   VariantTypes extends {
     [variantName: string]: {
-      [fieldName: string]: Schema.Schema<any, Data, any>
+      [fieldName: string]: Schema.Codec<any, Data, any, any>
     }
   }
 > = EnumUnionTypeInternal<keyof VariantTypes, VariantTypes>
@@ -751,7 +765,7 @@ type EnumUnionDataInternal<
   VariantName,
   VariantTypes extends {
     [variantName: string]: {
-      [fieldName: string]: Schema.Schema<any, Data, any>
+      [fieldName: string]: Schema.Codec<any, Data, any, any>
     }
   }
 > = VariantName extends string
@@ -762,7 +776,7 @@ type EnumUnionDataInternal<
 type EnumUnionData<
   VariantTypes extends {
     [variantName: string]: {
-      [fieldName: string]: Schema.Schema<any, Data, any>
+      [fieldName: string]: Schema.Codec<any, Data, any, any>
     }
   }
 > = EnumUnionDataInternal<keyof VariantTypes, VariantTypes>
@@ -770,107 +784,114 @@ type EnumUnionData<
 export const Enum = <
   VariantTypes extends {
     [variantName: string]: {
-      [fieldName: string]: Schema.Schema<any, Data, any>
+      [fieldName: string]: Schema.Codec<any, Data, any, any>
     }
   }
 >(
   variants: VariantTypes
-): Schema.Schema<EnumUnionType<VariantTypes>, Data> =>
-  Schema.transformOrFail(
+): Schema.Codec<EnumUnionType<VariantTypes>, Data> =>
+  schemaTransform(
     Data,
-    Schema.Union(
+    Schema.Union([
       ...Object.entries(variants).map(
         ([variantName, fieldSchemas]) =>
           Schema.TaggedStruct(
             variantName,
             fieldSchemas
-          ) as unknown as Schema.Schema<
+          ) as unknown as Schema.Codec<
             EnumUnionType<VariantTypes>,
             EnumUnionData<VariantTypes>
           >
       )
-    ),
+    ]),
     {
-      strict: true,
-      decode: (
-        data
-      ): Effect.Effect<EnumUnionData<VariantTypes>, ParseResult.ParseIssue> => {
-        if ("fields" in data) {
-          const tag = data.constructor
+      decode: SchemaGetter.transformEffect(
+        (
+          data
+        ): Effect.Effect<EnumUnionData<VariantTypes>, SchemaIssue.Issue> => {
+          if ("fields" in data) {
+            const tag = data.constructor
 
-          const variantName: keyof VariantTypes = Object.keys(variants)[tag]
+            const variantName: keyof VariantTypes = Object.keys(variants)[tag]
 
-          if ((variantName as string | undefined) == undefined) {
-            return ParseResult.fail(
-              new ParseResult.Unexpected(
-                data,
-                `no variant defined for tag ${tag}`
+            if ((variantName as string | undefined) == undefined) {
+              return Effect.fail(
+                new SchemaIssue.InvalidValue(
+                  { message: `no variant defined for tag ${tag}` },
+                  data
+                )
+              )
+            }
+
+            const fields = variants[variantName]
+
+            return Effect.all(
+              Object.entries(fields).map(([fieldName], i) => {
+                if (i >= data.fields.length) {
+                  return Effect.fail(
+                    new SchemaIssue.InvalidValue(
+                      {
+                        message: `expected at least ${i + 1} entries in ConstrData of ${String(variantName)}`
+                      },
+                      data
+                    )
+                  )
+                }
+
+                const itemData = data.fields[i]
+
+                return Effect.succeed([fieldName, itemData] as [string, Data])
+              })
+            ).pipe(
+              Effect.map(
+                (entries) =>
+                  ({
+                    _tag: variantName,
+                    ...Object.fromEntries(entries)
+                  }) as unknown as EnumUnionData<VariantTypes>
+              )
+            )
+          } else {
+            return Effect.fail(
+              new SchemaIssue.InvalidValue(
+                { message: "expected ConstrData" },
+                data
               )
             )
           }
-
-          const fields = variants[variantName]
-
-          return Effect.all(
-            Object.entries(fields).map(([fieldName], i) => {
-              if (i >= data.fields.length) {
-                return Effect.fail(
-                  new ParseResult.Unexpected(
-                    data,
-                    `expected at least ${i + 1} entries in ConstrData of ${String(variantName)}`
-                  )
-                )
-              }
-
-              const itemData = data.fields[i]
-
-              return Effect.succeed([fieldName, itemData] as [string, Data])
-            })
-          ).pipe(
-            Effect.map(
-              (entries) =>
-                ({
-                  _tag: variantName,
-                  ...Object.fromEntries(entries)
-                }) as unknown as EnumUnionData<VariantTypes>
-            )
-          )
-        } else {
-          return ParseResult.fail(
-            new ParseResult.Unexpected(data, "expected ConstrData")
-          )
         }
-      },
+      ),
       // the value fields aren't necessarily in the correct order
-      encode: (value) => {
+      encode: SchemaGetter.transformEffect((value) => {
         const variantName = value._tag
 
         const tag = Object.keys(variants).indexOf(String(variantName))
 
         const variant = variants[variantName]
 
-        return ParseResult.succeed({
+        return Effect.succeed({
           constructor: tag,
           fields: Object.keys(variant).map((key) => value[key])
         })
-      }
+      })
     }
   )
 
-export const Bool = Schema.transform(
+export const Bool = schemaTransform(
   Enum({
     False: {},
     True: {}
   }),
   Schema.Boolean,
   {
-    strict: true,
-    decode: ({ _tag }) => _tag == "True",
-    encode: (b) => ({ _tag: b ? ("True" as const) : ("False" as const) })
+    decode: SchemaGetter.transform(({ _tag }) => _tag == "True"),
+    encode: SchemaGetter.transform((b) => ({
+      _tag: b ? ("True" as const) : ("False" as const)
+    }))
   }
 )
 
-const TimeInTimeRange = Schema.transform(
+const TimeInTimeRange = schemaTransform(
   Enum({
     NegativeInf: {},
     Finite: {
@@ -880,8 +901,7 @@ const TimeInTimeRange = Schema.transform(
   }),
   Schema.Number,
   {
-    strict: true,
-    decode: (time) => {
+    decode: SchemaGetter.transform((time) => {
       if (time._tag == "NegativeInf") {
         return Number.NEGATIVE_INFINITY
       } else if (time._tag == "PositiveInf") {
@@ -889,8 +909,8 @@ const TimeInTimeRange = Schema.transform(
       } else {
         return time.value
       }
-    },
-    encode: (time) => {
+    }),
+    encode: SchemaGetter.transform((time) => {
       if (time === Number.NEGATIVE_INFINITY) {
         return { _tag: "NegativeInf" as const }
       } else if (time === Number.POSITIVE_INFINITY) {
@@ -898,11 +918,11 @@ const TimeInTimeRange = Schema.transform(
       } else {
         return { _tag: "Finite" as const, value: time }
       }
-    }
+    })
   }
 )
 
-export const TimeRange = Schema.transform(
+export const TimeRange = schemaTransform(
   EnumVariant(0, {
     start: EnumVariant(0, {
       startTime: TimeInTimeRange,
@@ -918,14 +938,13 @@ export const TimeRange = Schema.transform(
     end: Schema.Number
   }),
   {
-    strict: true,
-    decode: (data) => {
+    decode: SchemaGetter.transform((data) => {
       return {
         start: data.start.startTime,
         end: data.end.endTime
       }
-    },
-    encode: (timeRange) => {
+    }),
+    encode: SchemaGetter.transform((timeRange) => {
       return {
         start: {
           startTime: timeRange.start,
@@ -936,11 +955,11 @@ export const TimeRange = Schema.transform(
           includeEnd: true
         }
       }
-    }
+    })
   }
 )
 
-export type TimeRange = Schema.Schema.Type<typeof TimeRange>
+export type TimeRange = typeof TimeRange.Type
 
 /**
  * Simple recursive algorithm
@@ -949,7 +968,7 @@ export type TimeRange = Schema.Schema.Type<typeof TimeRange>
  */
 export function toString(d: Data) {
   if ("bytes" in d) {
-    return `B #${Encoding.encodeHex(d.bytes)}`
+    return `B #${HexEncoding.encode(d.bytes)}`
   } else if ("fields" in d) {
     const parts: string[] = d.fields.map(toString)
     return `Constr ${d.constructor}{${parts.join(", ")}}`

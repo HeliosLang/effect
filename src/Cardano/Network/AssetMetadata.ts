@@ -9,9 +9,9 @@ export const AssetMetadata = Schema.Struct({
   logo: Schema.optional(Schema.String)
 })
 
-export type AssetMetadata = Schema.Schema.Type<typeof AssetMetadata>
+export type AssetMetadata = typeof AssetMetadata.Type
 
-export class Fetch extends Context.Tag("Cardano.Network.AssetMetadata.Fetch")<
+export class Fetch extends Context.Service<
   Fetch,
   (ac: AssetClass) => Effect.Effect<AssetMetadata, Error>
->() {}
+>()("Cardano.Network.AssetMetadata.Fetch") {}

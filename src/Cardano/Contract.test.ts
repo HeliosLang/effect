@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
+import { Utf8 } from "../Codecs/index.js"
 import * as Contract from "./Contract.js"
 import * as Ledger from "./Ledger/index.js"
 import * as Network from "./Network/index.js"
 import * as ScriptContext from "./ScriptContext.js"
 import * as TxBuilder from "./TxBuilder.js"
 import * as Uplc from "./Uplc/index.js"
-import { Utf8 } from "../Codecs/index.js"
 
 const txHash = "11".repeat(32) as Ledger.TxHash.TxHash
 const seedRef = Ledger.UTxORef.make(txHash, 0)
@@ -138,12 +138,12 @@ describe("Contract.makeAdminValidator", () => {
   }
 
   it("accepts its admin signature", () => {
-    expect(evalAdmin([admin]).value._tag).toBe("Right")
+    expect(evalAdmin([admin]).value._tag).toBe("Success")
   })
 
   it("rejects a missing or different admin signature", () => {
-    expect(evalAdmin([]).value._tag).toBe("Left")
-    expect(evalAdmin([secondAdmin]).value._tag).toBe("Left")
+    expect(evalAdmin([]).value._tag).toBe("Failure")
+    expect(evalAdmin([secondAdmin]).value._tag).toBe("Failure")
   })
 
   it("authorizes its combined registration certificate", () => {
@@ -180,7 +180,7 @@ describe("Contract.makeAdminValidator", () => {
 
     expect(
       Effect.runSync(Uplc.Script.eval(adminValidator, args)).value._tag
-    ).toBe("Right")
+    ).toBe("Success")
   })
 })
 
@@ -255,11 +255,11 @@ describe("Contract.callEndpoint", () => {
         Contract.callEndpointEffect("Admin"),
         Contract.callEndpointEffect("Admin"),
         provideContract(),
-        Effect.either
+        Effect.result
       )
     )
 
-    expect(result._tag).toBe("Left")
+    expect(result._tag).toBe("Failure")
   })
 })
 
@@ -307,7 +307,7 @@ describe("Contract authorization", () => {
     )
 
     expect(Effect.runSync(Uplc.Script.eval(contract, args)).value._tag).toBe(
-      "Right"
+      "Success"
     )
   })
 
@@ -443,9 +443,9 @@ describe("Contract authorization", () => {
       return Effect.runSync(Uplc.Script.eval(contract, args)).value._tag
     }
 
-    expect(evaluate({ [`${contractHash}01`]: 1n })).toBe("Right")
-    expect(evaluate({ [adminAsset]: 1n })).toBe("Left")
-    expect(evaluate({ [validatorAsset]: -1n })).toBe("Left")
+    expect(evaluate({ [`${contractHash}01`]: 1n })).toBe("Success")
+    expect(evaluate({ [adminAsset]: 1n })).toBe("Failure")
+    expect(evaluate({ [validatorAsset]: -1n })).toBe("Failure")
   })
 
   it("authorizes a canonical V3 certifying purpose", () => {
@@ -497,7 +497,7 @@ describe("Contract authorization", () => {
     )
 
     expect(Effect.runSync(Uplc.Script.eval(contract, args)).value._tag).toBe(
-      "Right"
+      "Success"
     )
   })
 })
@@ -564,11 +564,11 @@ describe("Contract validator management", () => {
         Contract.callEndpointEffect("Target"),
         Contract.addValidatorEffect("Other", thirdValidator),
         provideContract(),
-        Effect.either
+        Effect.result
       )
     )
 
-    expect(result._tag).toBe("Left")
+    expect(result._tag).toBe("Failure")
   })
 
   it("removes a validator, its vote delegation and stake registration", () => {
@@ -660,11 +660,11 @@ describe("Contract validator management", () => {
         Contract.callEndpointEffect("Admin"),
         Contract.updateValidatorEffect("Target", secondValidator),
         provideContract(),
-        Effect.either
+        Effect.result
       )
     )
 
-    expect(result._tag).toBe("Left")
+    expect(result._tag).toBe("Failure")
   })
 
   it("doesn't let a validator authorize its own removal", () => {
@@ -673,11 +673,11 @@ describe("Contract validator management", () => {
         Contract.callEndpointEffect("Target"),
         Contract.removeValidatorEffect("Target"),
         provideContract(),
-        Effect.either
+        Effect.result
       )
     )
 
-    expect(result._tag).toBe("Left")
+    expect(result._tag).toBe("Failure")
   })
 })
 
@@ -697,7 +697,7 @@ describe("Contract reserved authority tokens", () => {
           Contract.callEndpointEffect("Admin"),
           Contract.mintEffect({ [asset]: 1n }),
           provideContract(),
-          Effect.either
+          Effect.result
         )
       )
       const spendResult = Effect.runSync(
@@ -705,12 +705,12 @@ describe("Contract reserved authority tokens", () => {
           Contract.callEndpointEffect("Admin"),
           Contract.spendEffect(otherContractUTxO),
           provideContract(),
-          Effect.either
+          Effect.result
         )
       )
 
-      expect(mintResult._tag).toBe("Left")
-      expect(spendResult._tag).toBe("Left")
+      expect(mintResult._tag).toBe("Failure")
+      expect(spendResult._tag).toBe("Failure")
     }
   })
 })

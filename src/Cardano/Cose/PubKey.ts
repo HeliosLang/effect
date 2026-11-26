@@ -1,4 +1,4 @@
-import { Either } from "effect"
+import { Result } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as PubKey from "../Ledger/PubKey.js"
@@ -6,7 +6,7 @@ import * as PubKey from "../Ledger/PubKey.js"
 export const decode = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<PubKey.PubKey> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const pairs = yield* Cbor.decodeMap(
       Cbor.decodeInt,
       decodeHeaderValue
@@ -37,11 +37,11 @@ export const decode = (
         case -2n:
           if (value instanceof Uint8Array) {
             pubKey = yield* PubKey.make(value).pipe(
-              Either.mapLeft(
+              Result.mapError(
                 (e) =>
                   new Cbor.DecodeError(
                     Bytes.makeStream(bytes),
-                    e.message ?? "Invalid COSE PubKey"
+                    e.annotations?.message ?? "Invalid COSE PubKey"
                   )
               )
             )
@@ -51,7 +51,7 @@ export const decode = (
     }
 
     if (kty === undefined) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE PubKey: kty not set (i.e. field 1 not set)"
@@ -60,7 +60,7 @@ export const decode = (
     }
 
     if (kty != 1n) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `invalid COSE PubKey: kty not set to OKP (i.e. field 1 not set to 1), got ${kty}`
@@ -69,7 +69,7 @@ export const decode = (
     }
 
     if (alg === undefined) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE PubKey: alg not set (i.e. field 3 not set)"
@@ -78,7 +78,7 @@ export const decode = (
     }
 
     if (alg != -8n) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `invalid COSE PubKey: alg not set to EdDSA (i.e. field 3 not set to -8), got ${alg}`
@@ -87,7 +87,7 @@ export const decode = (
     }
 
     if (crv === undefined) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE PubKey: crv not set (i.e. field -1 not set)"
@@ -96,7 +96,7 @@ export const decode = (
     }
 
     if (crv != 6n) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `invalid COSE PubKey: crv not set to Ed25519 (i.e. field -1 not set to 6), got ${crv}`
@@ -105,7 +105,7 @@ export const decode = (
     }
 
     if (!pubKey) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE PubKey: pubKey field not set (i.e. field -2 not set)"
@@ -133,10 +133,10 @@ const decodeHeaderValue = (
   }
 
   if (Cbor.isBytes(bytes)) {
-    return Cbor.decodeBytes(bytes).pipe(Either.map((bs) => Uint8Array.from(bs)))
+    return Cbor.decodeBytes(bytes).pipe(Result.map((bs) => Uint8Array.from(bs)))
   }
 
-  return Either.left(
+  return Result.fail(
     new Cbor.DecodeError(
       Bytes.makeStream(bytes),
       "invalid COSE PubKey: unexpected header value type"

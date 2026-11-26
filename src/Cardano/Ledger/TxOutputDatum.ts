@@ -1,33 +1,33 @@
-import { Either, Schema } from "effect"
+import { Result, Schema, SchemaGetter } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
+import { schemaTransform } from "../../SchemaTransform.js"
 import * as Data from "../Uplc/Data.js"
 import * as DatumHash from "./DatumHash.js"
 
 /**
  * Keep things simple by not requiring a tag here
  */
-export const TxOutputDatum = Schema.Union(
+export const TxOutputDatum = Schema.Union([
   Data.Data,
   Schema.Struct({ hash: DatumHash.DatumHash })
-)
+])
 
-export type TxOutputDatum = Schema.Schema.Type<typeof TxOutputDatum>
+export type TxOutputDatum = typeof TxOutputDatum.Type
 
-export const FromUplcData = Schema.transform(
+export const FromUplcData = schemaTransform(
   Data.Enum({
     None: {},
     Hash: {
       hash: DatumHash.FromUplcData
     },
     Inline: {
-      data: Schema.typeSchema(Data.Data)
+      data: Schema.toType(Data.Data)
     }
   }),
-  Schema.typeSchema(Schema.Union(TxOutputDatum, Schema.Undefined)),
+  Schema.toType(Schema.Union([TxOutputDatum, Schema.Undefined])),
   {
-    strict: true,
-    decode: (data) => {
+    decode: SchemaGetter.transform((data) => {
       switch (data._tag) {
         case "None":
           return undefined
@@ -36,8 +36,8 @@ export const FromUplcData = Schema.transform(
         case "Hash":
           return { hash: data.hash }
       }
-    },
-    encode: (datum) => {
+    }),
+    encode: SchemaGetter.transform((datum) => {
       if (datum === undefined) {
         return { _tag: "None" as const }
       } else if ("hash" in datum) {
@@ -51,14 +51,14 @@ export const FromUplcData = Schema.transform(
           data: datum
         }
       }
-    }
+    })
   }
 )
 
 export const decode = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<TxOutputDatum> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const [type, decodeItem] = yield* Cbor.decodeTagged(bytes)
 
     switch (type) {
@@ -66,10 +66,10 @@ export const decode = (
         return { hash: yield* decodeItem(DatumHash.decode) }
       case 1:
         return yield* decodeItem((stream: Bytes.Stream) =>
-          Either.gen(function* () {
+          Result.gen(function* () {
             const tag = yield* Cbor.decodeTag(stream)
             if (tag != 24n) {
-              return yield* Either.left(
+              return yield* Result.fail(
                 new Cbor.DecodeError(stream, `expected 24 as tag, got ${tag}`)
               )
             }
@@ -78,7 +78,7 @@ export const decode = (
           })
         )
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(
             Bytes.makeStream(bytes),
             `unhandled TxOutputDatum type ${type}`

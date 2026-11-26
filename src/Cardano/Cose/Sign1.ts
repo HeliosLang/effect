@@ -1,4 +1,4 @@
-import { Data, Effect, Either } from "effect"
+import { Data, Effect, Result } from "effect"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as Bip32 from "../../Crypto/Bip32.js"
@@ -46,9 +46,9 @@ export function make(
   payload: Bytes.BytesLike,
   bytes: Bytes.BytesLike,
   kid?: Bytes.BytesLike
-): Either.Either<Sign1, InvalidAddress> {
+): Result.Result<Sign1, InvalidAddress> {
   if (Address.spendingCredential(address)._tag != "PubKey") {
-    return Either.left(new InvalidAddress(address))
+    return Result.fail(new InvalidAddress(address))
   }
 
   const sign1 = {
@@ -58,13 +58,13 @@ export function make(
   }
 
   if (kid !== undefined) {
-    return Either.right({
+    return Result.succeed({
       ...sign1,
       kid: Bytes.toUint8Array(kid)
     })
   }
 
-  return Either.right(sign1)
+  return Result.succeed(sign1)
 }
 
 export function sign(
@@ -72,7 +72,7 @@ export function sign(
   privateKey: Bip32.SigningKey,
   payload: Bytes.BytesLike,
   kid?: Bytes.BytesLike
-): Either.Either<Sign1, InvalidAddress> {
+): Result.Result<Sign1, InvalidAddress> {
   const payloadBytes = Bytes.toUint8Array(payload)
   const kidBytes = kid === undefined ? undefined : Bytes.toUint8Array(kid)
   const signature = Bip32.sign(privateKey)(
@@ -83,7 +83,7 @@ export function sign(
 }
 
 export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const [protectedHeaderBytes, , payload, signatureBytes] =
       yield* Cbor.decodeTuple([
         Cbor.decodeBytes,
@@ -122,7 +122,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
     }
 
     if (alg === undefined) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE Sign1 header: alg not set (i.e. field 1 not set)"
@@ -131,7 +131,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
     }
 
     if (alg != -8n) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           `invalid COSE Sign1 header: alg not set to EdDSA (i.e. field 1 not set to -8), got ${alg}`
@@ -140,7 +140,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
     }
 
     if (addressBytes === undefined) {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE Sign1 header: address not set"
@@ -149,7 +149,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
     }
 
     const address = yield* Address.decode(addressBytes).pipe(
-      Either.mapLeft(
+      Result.mapError(
         (e) =>
           new Cbor.DecodeError(
             Bytes.makeStream(bytes),
@@ -159,7 +159,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
     )
 
     if (Address.spendingCredential(address)._tag != "PubKey") {
-      return yield* Either.left(
+      return yield* Result.fail(
         new Cbor.DecodeError(
           Bytes.makeStream(bytes),
           "invalid COSE Sign1 header address: not a PubKeyHash address"
@@ -167,7 +167,7 @@ export const decode = (bytes: Bytes.BytesLike): Cbor.DecodeResult<Sign1> =>
       )
     }
 
-    return Either.getOrThrow(
+    return Result.getOrThrow(
       make(
         address,
         Uint8Array.from(payload),
@@ -188,10 +188,12 @@ export function encode(sign1: Sign1): number[] {
 
 export const verify = (sign1: Sign1, pubKey: PubKey.PubKey) =>
   Effect.gen(function* () {
-    const valid = yield* Ed25519.verify(
-      sign1.bytes,
-      Uint8Array.from(sigStructure(sign1.address, sign1.payload, sign1.kid)),
-      PubKey.bytes(pubKey)
+    const valid = yield* Effect.fromResult(
+      Ed25519.verify(
+        sign1.bytes,
+        Uint8Array.from(sigStructure(sign1.address, sign1.payload, sign1.kid)),
+        PubKey.bytes(pubKey)
+      )
     )
 
     if (!valid) {
@@ -263,7 +265,7 @@ const decodeProtectedHeaderKey = (
     return Cbor.decodeString(bytes)
   }
 
-  return Either.left(
+  return Result.fail(
     new Cbor.DecodeError(
       Bytes.makeStream(bytes),
       "invalid COSE Sign1 header: unexpected key type"
@@ -279,10 +281,10 @@ const decodeProtectedHeaderValue = (
   }
 
   if (Cbor.isBytes(bytes)) {
-    return Cbor.decodeBytes(bytes).pipe(Either.map((bs) => Uint8Array.from(bs)))
+    return Cbor.decodeBytes(bytes).pipe(Result.map((bs) => Uint8Array.from(bs)))
   }
 
-  return Either.left(
+  return Result.fail(
     new Cbor.DecodeError(
       Bytes.makeStream(bytes),
       "invalid COSE Sign1 header: unexpected value type"

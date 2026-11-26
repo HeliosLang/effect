@@ -1,4 +1,5 @@
-import { Either, Encoding, Schema } from "effect"
+import { Result, Schema } from "effect"
+import { Hex } from "effect/encoding"
 import * as Bytes from "../../Codecs/Bytes.js"
 import * as Cbor from "../../Codecs/Cbor.js"
 import * as Crypto from "../../Crypto/index.js"
@@ -10,55 +11,55 @@ export const After = Schema.Struct({
   slot: Schema.Number
 })
 
-export type After = Schema.Schema.Type<typeof After>
+export type After = typeof After.Type
 
 export const Before = Schema.Struct({
   type: Schema.Literal("before"),
   slot: Schema.Number
 })
 
-export type Before = Schema.Schema.Type<typeof Before>
+export type Before = typeof Before.Type
 
 export const All = Schema.Struct({
   type: Schema.Literal("all"),
   scripts: Schema.Array(
     Schema.suspend(
-      (): Schema.Schema<NativeScript, NativeScriptJSON> => NativeScript
+      (): Schema.Codec<NativeScript, NativeScriptJSON> => NativeScript
     )
   )
 })
 
-export type All = Schema.Schema.Type<typeof All>
+export type All = typeof All.Type
 
 export const Any = Schema.Struct({
   type: Schema.Literal("any"),
   scripts: Schema.Array(
     Schema.suspend(
-      (): Schema.Schema<NativeScript, NativeScriptJSON> => NativeScript
+      (): Schema.Codec<NativeScript, NativeScriptJSON> => NativeScript
     )
   )
 })
 
-export type Any = Schema.Schema.Type<typeof Any>
+export type Any = typeof Any.Type
 
 export const AtLeast = Schema.Struct({
   type: Schema.Literal("atLeast"),
   required: Schema.Number,
   scripts: Schema.Array(
     Schema.suspend(
-      (): Schema.Schema<NativeScript, NativeScriptJSON> => NativeScript
+      (): Schema.Codec<NativeScript, NativeScriptJSON> => NativeScript
     )
   )
 })
 
-export type AtLeast = Schema.Schema.Type<typeof AtLeast>
+export type AtLeast = typeof AtLeast.Type
 
 export const Sig = Schema.Struct({
   type: Schema.Literal("sig"),
   keyHash: PubKeyHash.PubKeyHash
 })
 
-export type Sig = Schema.Schema.Type<typeof Sig>
+export type Sig = typeof Sig.Type
 
 export type NativeScript =
   | {
@@ -114,12 +115,19 @@ export type NativeScriptJSON =
       keyHash: string
     }
 
-export const NativeScript = Schema.Union(After, Before, All, Any, AtLeast, Sig)
+export const NativeScript = Schema.Union([
+  After,
+  Before,
+  All,
+  Any,
+  AtLeast,
+  Sig
+])
 
 export const decode = (
   bytes: Bytes.BytesLike
 ): Cbor.DecodeResult<NativeScript> =>
-  Either.gen(function* () {
+  Result.gen(function* () {
     const stream = Bytes.makeStream(bytes)
 
     if ((yield* stream.peekOne()) == 0) {
@@ -161,7 +169,7 @@ export const decode = (
           slot: Number(yield* decodeItem(Cbor.decodeInt))
         }
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Cbor.DecodeError(stream, `unexpected NativeScript tag ${tag}`)
         )
     }
@@ -200,7 +208,7 @@ export function encode(script: NativeScript): number[] {
 export function hash(script: NativeScript): ValidatorHash.ValidatorHash {
   const bytes = encode(script)
   bytes.unshift(0)
-  return Encoding.encodeHex(
+  return Hex.encode(
     Crypto.Blake2b.hashSync(bytes, 28)
   ) as ValidatorHash.ValidatorHash
 }

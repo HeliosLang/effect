@@ -3,11 +3,11 @@ import { Effect, Option, Schema } from "effect"
 import * as Address from "./Ledger/Address.js"
 import * as Assets from "./Ledger/Assets.js"
 import * as Credential from "./Ledger/Credential.js"
-import * as DCert from "./Ledger/DCert.js"
 import { hash as hashDatum } from "./Ledger/DatumHash.js"
+import * as DCert from "./Ledger/DCert.js"
 import * as DRep from "./Ledger/DRep.js"
-import * as Tx from "./Ledger/Tx.js"
 import * as RewardAddress from "./Ledger/RewardAddress.js"
+import * as Tx from "./Ledger/Tx.js"
 import * as UTxO from "./Ledger/UTxO.js"
 import * as UTxORef from "./Ledger/UTxORef.js"
 import type * as ValidatorHash from "./Ledger/ValidatorHash.js"
@@ -24,10 +24,10 @@ import * as Data from "./Uplc/Data.js"
 const makeTxInfoV3 = (tx: Tx.Tx) =>
   Effect.gen(function* () {
     const purposes = yield* Effect.all(
-      tx.witnesses.redeemers.map((r) => Schema.encode(PurposeV3)(r))
+      tx.witnesses.redeemers.map((r) => Schema.encodeEffect(PurposeV3)(r))
     ).pipe(Effect.provideService(CurrentTx, tx))
 
-    return yield* Schema.encode(TxInfoV3)({
+    return yield* Schema.encodeEffect(TxInfoV3)({
       inputs: tx.body.inputs,
       refInputs: tx.body.refInputs,
       outputs: tx.body.outputs,
@@ -84,14 +84,14 @@ describe("Cardano.ScriptContext.TxInfoV3", () => {
 
     expect(
       Effect.runSync(
-        Schema.encode(PurposeV3)(redeemer).pipe(
+        Schema.encodeEffect(PurposeV3)(redeemer).pipe(
           Effect.provideService(CurrentTx, tx)
         )
       )
     ).toEqual(expected)
     expect(
       Effect.runSync(
-        Schema.encode(ScriptInfoV3)(redeemer).pipe(
+        Schema.encodeEffect(ScriptInfoV3)(redeemer).pipe(
           Effect.provideService(CurrentTx, tx)
         )
       )
@@ -182,7 +182,7 @@ describe("Cardano.ScriptContext.TxInfoV3", () => {
     )
     const [purposeData] = Effect.runSync(
       Effect.all(
-        tx.witnesses.redeemers.map((r) => Schema.encode(PurposeV3)(r))
+        tx.witnesses.redeemers.map((r) => Schema.encodeEffect(PurposeV3)(r))
       ).pipe(Effect.provideService(CurrentTx, tx))
     )
 

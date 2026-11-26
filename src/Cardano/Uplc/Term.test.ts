@@ -4,7 +4,7 @@ import * as Cbor from "../../Codecs/Cbor.js"
 import * as Term from "./Term.js"
 
 function decodeRoot(bytes: Uint8Array | number[]): Term.Term {
-  return Effect.runSync(Term.decodeRoot(bytes))
+  return Effect.runSync(Effect.fromResult(Term.decodeRoot(bytes)))
 }
 
 function collectCaptures(root: Term.Term): string[] {

@@ -1,4 +1,5 @@
-import { Either, Encoding, Schema } from "effect"
+import { Result, Schema } from "effect"
+import { Hex } from "effect/encoding"
 import * as BigEndian from "../../Codecs/BigEndian.js"
 import * as Bits from "../../Codecs/Bits.js"
 import {
@@ -7,29 +8,30 @@ import {
   toUint8Array
 } from "../../Codecs/Bytes.js"
 import * as Flat from "../../Codecs/Flat.js"
-import * as Bls12_381 from "../../Crypto/Bls12_381.js"
 import * as Utf8 from "../../Codecs/Utf8.js"
 import * as ZigZag from "../../Codecs/ZigZag.js"
+import * as Bls12_381 from "../../Crypto/Bls12_381.js"
+import { zipWith } from "../../ResultZipWith.js"
 import * as Data from "./Data.js"
 import * as Type from "./Type.js"
 
 // these value Schemas don't encode to JSON
 
-const SuspendedValue = Schema.suspend((): Schema.Schema<Value, Value> => Value)
+const SuspendedValue = Schema.suspend((): Schema.Codec<Value, Value> => Value)
 
 export const Bool = Schema.Boolean
 
-export type Bool = Schema.Schema.Type<typeof Bool>
+export type Bool = typeof Bool.Type
 
-export const ByteArray = Schema.Uint8ArrayFromSelf
+export const ByteArray = Schema.Uint8Array
 
-export type ByteArray = Schema.Schema.Type<typeof ByteArray>
+export type ByteArray = typeof ByteArray.Type
 
 const Data$ = Schema.Struct({
   data: Data.Data
 })
 
-type Data$ = Schema.Schema.Type<typeof Data$>
+type Data$ = (typeof Data$)["Type"]
 
 export { Data$ as Data }
 
@@ -37,17 +39,17 @@ export function isData(v: Value): v is Data$ {
   return typeof v == "object" && v != null && "data" in v
 }
 
-export const Int = Schema.BigIntFromSelf
+export const Int = Schema.BigInt
 
-export type Int = Schema.Schema.Type<typeof Int>
+export type Int = typeof Int.Type
 
 export const String = Schema.String
 
-export type String = Schema.Schema.Type<typeof String>
+export type String = typeof String.Type
 
 export const Unit = Schema.Null
 
-export type Unit = Schema.Schema.Type<typeof Unit>
+export type Unit = typeof Unit.Type
 
 export type List = {
   readonly itemType: Type.Type // needed for empty lists
@@ -55,7 +57,7 @@ export type List = {
 }
 
 export const List = Schema.Struct({
-  itemType: Schema.typeSchema(Type.Type),
+  itemType: Schema.toType(Type.Type),
   items: Schema.Array(SuspendedValue)
 })
 
@@ -75,13 +77,15 @@ export type Array = {
 }
 
 export const Array = Schema.TaggedStruct("Array", {
-  itemType: Schema.typeSchema(Type.Type),
+  itemType: Schema.toType(Type.Type),
   items: Schema.Array(SuspendedValue)
 }).pipe(
-  Schema.filter((value) => {
-    const result = makeArray(value.itemType, value.items)
-    return Either.isRight(result) || result.left.message
-  })
+  Schema.check(
+    Schema.makeFilter((value) => {
+      const result = makeArray(value.itemType, value.items)
+      return Result.isSuccess(result) || result.failure.message
+    })
+  )
 )
 
 export function isArray(v: Value): v is Array {
@@ -108,12 +112,12 @@ export type AssetValue = {
 }
 
 const AssetValueToken = Schema.Struct({
-  name: Schema.Uint8ArrayFromSelf,
-  quantity: Schema.BigIntFromSelf
+  name: Schema.Uint8Array,
+  quantity: Schema.BigInt
 })
 
 const AssetValuePolicy = Schema.Struct({
-  policy: Schema.Uint8ArrayFromSelf,
+  policy: Schema.Uint8Array,
   tokens: Schema.Array(AssetValueToken)
 })
 
@@ -123,29 +127,28 @@ export const AssetValue = Schema.TaggedStruct("AssetValue", {
   maxInnerSize: Schema.Int,
   negativeAmounts: Schema.Int
 }).pipe(
-  Schema.filter((value) => {
-    const result = makeAssetValue(value.entries)
+  Schema.check(
+    Schema.makeFilter((value) => {
+      const result = makeAssetValue(value.entries)
 
-    if (Either.isLeft(result)) {
-      return result.left.message
-    }
+      if (Result.isFailure(result)) {
+        return result.failure.message
+      }
 
-    const canonical = result.right
-    return (
-      (canonical.totalSize == value.totalSize &&
-        canonical.maxInnerSize == value.maxInnerSize &&
-        canonical.negativeAmounts == value.negativeAmounts) ||
-      "invalid cached value metrics"
-    )
-  })
+      const canonical = result.success
+      return (
+        (canonical.totalSize == value.totalSize &&
+          canonical.maxInnerSize == value.maxInnerSize &&
+          canonical.negativeAmounts == value.negativeAmounts) ||
+        "invalid cached value metrics"
+      )
+    })
+  )
 )
 
 export function isAssetValue(v: Value): v is AssetValue {
   return (
-    typeof v == "object" &&
-    v != null &&
-    "_tag" in v &&
-    v._tag == "AssetValue"
+    typeof v == "object" && v != null && "_tag" in v && v._tag == "AssetValue"
   )
 }
 
@@ -159,10 +162,10 @@ export const MAX_VALUE_DATA_SIZE = 40_000
 export function makeArray(
   itemType: Type.Type,
   items: readonly Value[]
-): Either.Either<Array, Error> {
+): Result.Result<Array, Error> {
   for (const item of items) {
     if (toType(item) != itemType) {
-      return Either.left(
+      return Result.fail(
         new Error(
           `array item has type ${describeType(item)}, expected ${Type.toString(itemType)}`
         )
@@ -170,7 +173,7 @@ export function makeArray(
     }
   }
 
-  return Either.right({ _tag: "Array", itemType, items: items.slice() })
+  return Result.succeed({ _tag: "Array", itemType, items: items.slice() })
 }
 
 function isQuantity(value: bigint): boolean {
@@ -192,7 +195,7 @@ function copyAssetEntries(
 export function makeAssetValue(
   inputEntries: readonly AssetValuePolicy[],
   context = "value"
-): Either.Either<AssetValue, AssetValueError> {
+): Result.Result<AssetValue, AssetValueError> {
   const entries = copyAssetEntries(inputEntries)
   let previousPolicy: Uint8Array | undefined
   let totalSize = 0
@@ -201,39 +204,41 @@ export function makeAssetValue(
 
   for (const { policy, tokens } of entries) {
     if (policy.length > MAX_ASSET_KEY_LENGTH) {
-      return Either.left(new AssetValueError(`${context}: invalid policy key`))
+      return Result.fail(new AssetValueError(`${context}: invalid policy key`))
     }
 
     if (previousPolicy && compareBytes(previousPolicy, policy) >= 0) {
-      return Either.left(
+      return Result.fail(
         new AssetValueError(`${context}: policy keys not strictly ascending`)
       )
     }
 
     if (tokens.length == 0) {
-      return Either.left(new AssetValueError(`${context}: empty token map`))
+      return Result.fail(new AssetValueError(`${context}: empty token map`))
     }
 
     let previousName: Uint8Array | undefined
 
     for (const { name, quantity } of tokens) {
       if (name.length > MAX_ASSET_KEY_LENGTH) {
-        return Either.left(new AssetValueError(`${context}: invalid token key`))
+        return Result.fail(new AssetValueError(`${context}: invalid token key`))
       }
 
       if (previousName && compareBytes(previousName, name) >= 0) {
-        return Either.left(
+        return Result.fail(
           new AssetValueError(`${context}: token keys not strictly ascending`)
         )
       }
 
       if (quantity == 0n) {
-        return Either.left(new AssetValueError(`${context}: zero quantity`))
+        return Result.fail(new AssetValueError(`${context}: zero quantity`))
       }
 
       if (!isQuantity(quantity)) {
-        return Either.left(
-          new AssetValueError(`${context}: quantity out of signed 128-bit bounds`)
+        return Result.fail(
+          new AssetValueError(
+            `${context}: quantity out of signed 128-bit bounds`
+          )
         )
       }
 
@@ -249,7 +254,7 @@ export function makeAssetValue(
     previousPolicy = policy
   }
 
-  return Either.right({
+  return Result.succeed({
     _tag: "AssetValue",
     entries,
     totalSize,
@@ -269,11 +274,14 @@ export const emptyAssetValue: AssetValue = {
 function normalizeAssetValue(
   entries: readonly AssetValuePolicy[],
   context: string
-): Either.Either<AssetValue, AssetValueError> {
-  const policies = new Map<string, { policy: Uint8Array; tokens: Map<string, AssetValueToken> }>()
+): Result.Result<AssetValue, AssetValueError> {
+  const policies = new Map<
+    string,
+    { policy: Uint8Array; tokens: Map<string, AssetValueToken> }
+  >()
 
   for (const { policy, tokens } of entries) {
-    const policyHex = Encoding.encodeHex(policy)
+    const policyHex = Hex.encode(policy)
     let target = policies.get(policyHex)
 
     if (!target) {
@@ -283,7 +291,7 @@ function normalizeAssetValue(
 
     for (const token of tokens) {
       if (token.quantity != 0n) {
-        target.tokens.set(Encoding.encodeHex(token.name), token)
+        target.tokens.set(Hex.encode(token.name), token)
       }
     }
   }
@@ -353,14 +361,16 @@ export function insertCoin(
   name: Uint8Array,
   quantity: bigint,
   value: AssetValue
-): Either.Either<AssetValue, AssetValueError> {
+): Result.Result<AssetValue, AssetValueError> {
   if (quantity == 0n) {
     return normalizeAssetValue(
       value.entries.map((entry) => ({
         policy: entry.policy,
         tokens:
           compareBytes(entry.policy, policy) == 0
-            ? entry.tokens.filter((token) => compareBytes(token.name, name) != 0)
+            ? entry.tokens.filter(
+                (token) => compareBytes(token.name, name) != 0
+              )
             : entry.tokens
       })),
       "insertCoin"
@@ -368,15 +378,15 @@ export function insertCoin(
   }
 
   if (policy.length > MAX_ASSET_KEY_LENGTH) {
-    return Either.left(new AssetValueError("insertCoin: invalid policy key"))
+    return Result.fail(new AssetValueError("insertCoin: invalid policy key"))
   }
 
   if (name.length > MAX_ASSET_KEY_LENGTH) {
-    return Either.left(new AssetValueError("insertCoin: invalid token key"))
+    return Result.fail(new AssetValueError("insertCoin: invalid token key"))
   }
 
   if (!isQuantity(quantity)) {
-    return Either.left(
+    return Result.fail(
       new AssetValueError("insertCoin: quantity out of signed 128-bit bounds")
     )
   }
@@ -385,7 +395,9 @@ export function insertCoin(
     policy: entry.policy,
     tokens: entry.tokens.slice()
   }))
-  let policyEntry = entries.find((entry) => compareBytes(entry.policy, policy) == 0)
+  let policyEntry = entries.find(
+    (entry) => compareBytes(entry.policy, policy) == 0
+  )
 
   if (!policyEntry) {
     policyEntry = { policy, tokens: [] }
@@ -403,7 +415,7 @@ export function insertCoin(
 export function unionAssetValues(
   a: AssetValue,
   b: AssetValue
-): Either.Either<AssetValue, AssetValueError> {
+): Result.Result<AssetValue, AssetValueError> {
   const quantities = new Map<
     string,
     { policy: Uint8Array; name: Uint8Array; quantity: bigint }
@@ -412,12 +424,12 @@ export function unionAssetValues(
   for (const value of [a, b]) {
     for (const { policy, tokens } of value.entries) {
       for (const { name, quantity } of tokens) {
-        const key = `${Encoding.encodeHex(policy)}:${Encoding.encodeHex(name)}`
+        const key = `${Hex.encode(policy)}:${Hex.encode(name)}`
         const previous = quantities.get(key)
         const combined = (previous?.quantity ?? 0n) + quantity
 
         if (!isQuantity(combined)) {
-          return Either.left(
+          return Result.fail(
             new AssetValueError(
               "unionValue: quantity out of signed 128-bit bounds"
             )
@@ -435,7 +447,7 @@ export function unionAssetValues(
   >()
 
   for (const { policy, name, quantity } of quantities.values()) {
-    const policyHex = Encoding.encodeHex(policy)
+    const policyHex = Hex.encode(policy)
     const entry = grouped.get(policyHex) ?? { policy, tokens: [] }
     entry.tokens = entry.tokens.concat([{ name, quantity }])
     grouped.set(policyHex, entry)
@@ -450,28 +462,31 @@ export function unionAssetValues(
 export function assetValueContains(
   container: AssetValue,
   contained: AssetValue
-): Either.Either<boolean, AssetValueError> {
+): Result.Result<boolean, AssetValueError> {
   if (container.negativeAmounts > 0) {
-    return Either.left(
-      new AssetValueError("valueContains: first value contains negative amounts")
+    return Result.fail(
+      new AssetValueError(
+        "valueContains: first value contains negative amounts"
+      )
     )
   }
 
   if (contained.negativeAmounts > 0) {
-    return Either.left(
-      new AssetValueError("valueContains: second value contains negative amounts")
+    return Result.fail(
+      new AssetValueError(
+        "valueContains: second value contains negative amounts"
+      )
     )
   }
 
   if (container.totalSize < contained.totalSize) {
-    return Either.right(false)
+    return Result.succeed(false)
   }
 
-  return Either.right(
+  return Result.succeed(
     contained.entries.every(({ policy, tokens }) =>
       tokens.every(
-        ({ name, quantity }) =>
-          lookupCoin(policy, name, container) >= quantity
+        ({ name, quantity }) => lookupCoin(policy, name, container) >= quantity
       )
     )
   )
@@ -479,16 +494,16 @@ export function assetValueContains(
 
 export function assetValueToData(
   value: AssetValue
-): Either.Either<Data.Data, AssetValueError> {
+): Result.Result<Data.Data, AssetValueError> {
   if (value.totalSize > MAX_VALUE_DATA_SIZE) {
-    return Either.left(
+    return Result.fail(
       new AssetValueError(
         `valueData: maximum input size (${MAX_VALUE_DATA_SIZE}) exceeded`
       )
     )
   }
 
-  return Either.right({
+  return Result.succeed({
     map: value.entries.map(({ policy, tokens }) => ({
       k: { bytes: policy },
       v: {
@@ -503,31 +518,37 @@ export function assetValueToData(
 
 export function assetValueFromData(
   data: Data.Data
-): Either.Either<AssetValue, AssetValueError> {
+): Result.Result<AssetValue, AssetValueError> {
   if (!("map" in data)) {
-    return Either.left(new AssetValueError("unValueData: non-Map constructor"))
+    return Result.fail(new AssetValueError("unValueData: non-Map constructor"))
   }
 
   const entries: AssetValuePolicy[] = []
 
   for (const { k: policyData, v: tokensData } of data.map) {
     if (!("bytes" in policyData)) {
-      return Either.left(new AssetValueError("unValueData: non-B constructor"))
+      return Result.fail(new AssetValueError("unValueData: non-B constructor"))
     }
 
     if (!("map" in tokensData)) {
-      return Either.left(new AssetValueError("unValueData: non-Map constructor"))
+      return Result.fail(
+        new AssetValueError("unValueData: non-Map constructor")
+      )
     }
 
     const tokens: AssetValueToken[] = []
 
     for (const { k: nameData, v: quantityData } of tokensData.map) {
       if (!("bytes" in nameData)) {
-        return Either.left(new AssetValueError("unValueData: non-B constructor"))
+        return Result.fail(
+          new AssetValueError("unValueData: non-B constructor")
+        )
       }
 
       if (!("int" in quantityData)) {
-        return Either.left(new AssetValueError("unValueData: non-I constructor"))
+        return Result.fail(
+          new AssetValueError("unValueData: non-I constructor")
+        )
       }
 
       tokens.push({ name: nameData.bytes, quantity: quantityData.int })
@@ -542,9 +563,9 @@ export function assetValueFromData(
 export function scaleAssetValue(
   scalar: bigint,
   value: AssetValue
-): Either.Either<AssetValue, AssetValueError> {
+): Result.Result<AssetValue, AssetValueError> {
   if (scalar == 0n) {
-    return Either.right(emptyAssetValue)
+    return Result.succeed(emptyAssetValue)
   }
 
   const entries = value.entries.map(({ policy, tokens }) => ({
@@ -573,41 +594,17 @@ export function isPair(v: Value): v is Pair {
 }
 
 export const Bls12_381_G1Element = Schema.Struct({
-  g1Element: Schema.Tuple(
-    Schema.BigIntFromSelf,
-    Schema.BigIntFromSelf,
-    Schema.BigIntFromSelf
-  )
+  g1Element: Schema.Tuple([Schema.BigInt, Schema.BigInt, Schema.BigInt])
 })
-
-export type Bls12_381_G1Element = Schema.Schema.Type<typeof Bls12_381_G1Element>
-
-export const Bls12_381_G2Element = Schema.Struct({
-  g2Element: Schema.Tuple(
-    Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf),
-    Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf),
-    Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf)
-  )
-})
-
-export type Bls12_381_G2Element = Schema.Schema.Type<typeof Bls12_381_G2Element>
-
+export type Bls12_381_G1Element = typeof Bls12_381_G1Element.Type
+const Fp2 = Schema.Tuple([Schema.BigInt, Schema.BigInt])
+const Fp6 = Schema.Tuple([Fp2, Fp2, Fp2])
+export const Bls12_381_G2Element = Schema.Struct({ g2Element: Fp6 })
+export type Bls12_381_G2Element = typeof Bls12_381_G2Element.Type
 export const Bls12_381_MlResult = Schema.Struct({
-  mlResult: Schema.Tuple(
-    Schema.Tuple(
-      Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf),
-      Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf),
-      Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf)
-    ),
-    Schema.Tuple(
-      Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf),
-      Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf),
-      Schema.Tuple(Schema.BigIntFromSelf, Schema.BigIntFromSelf)
-    )
-  )
+  mlResult: Schema.Tuple([Fp6, Fp6])
 })
-
-export type Bls12_381_MlResult = Schema.Schema.Type<typeof Bls12_381_MlResult>
+export type Bls12_381_MlResult = typeof Bls12_381_MlResult.Type
 
 /**
  * TODO: add Bls values
@@ -630,7 +627,7 @@ export type Value =
 /**
  * TODO: add Bls values
  */
-export const Value = Schema.Union(
+export const Value = Schema.Union([
   Array,
   AssetValue,
   Bool,
@@ -644,7 +641,7 @@ export const Value = Schema.Union(
   Bls12_381_G1Element,
   Bls12_381_G2Element,
   Bls12_381_MlResult
-)
+])
 
 export function flatSize(v: Value): number {
   if (isArray(v)) {
@@ -661,12 +658,7 @@ export function flatSize(v: Value): number {
       size += 1 + Flat.bytesSize(policy.length) - 4 + 1
 
       for (const { name, quantity } of tokens) {
-        size +=
-          1 +
-          Flat.bytesSize(name.length) -
-          4 +
-          Flat.intSize(quantity) -
-          4
+        size += 1 + Flat.bytesSize(name.length) - 4 + Flat.intSize(quantity) - 4
       }
     }
 
@@ -803,7 +795,7 @@ export const toFlat =
 
 type TypeDecodingError = Error
 type ValueDecodingError = Error
-type ValueDecoder = () => Either.Either<Value, ValueDecodingError>
+type ValueDecoder = () => Result.Result<Value, ValueDecodingError>
 
 /**
  * Simple recursive function which return a lazy decoder
@@ -811,39 +803,39 @@ type ValueDecoder = () => Either.Either<Value, ValueDecodingError>
 const makeTypedDecoder = (
   r: Flat.Reader,
   typeList: number[]
-): Either.Either<ValueDecoder, TypeDecodingError> =>
-  Either.gen(function* () {
+): Result.Result<ValueDecoder, TypeDecodingError> =>
+  Result.gen(function* () {
     const type = typeList.shift()
 
     if (type === undefined) {
-      return yield* Either.left(new Error("empty type list"))
+      return yield* Result.fail(new Error("empty type list"))
     }
 
     switch (type) {
       case 0: // signed Integer
-        return () => Either.right(ZigZag.toSigned(r.readInt()))
+        return () => Result.succeed(ZigZag.toSigned(r.readInt()))
       case 1: // bytearray
-        return () => Either.right(toUint8Array(r.readBytes()))
+        return () => Result.succeed(toUint8Array(r.readBytes()))
       case 2: // utf-8 string
         return () =>
           Utf8.decode(r.readBytes()).pipe(
-            Either.mapLeft((e) => new Error(e.message))
+            Result.mapError((e) => new Error(e.message))
           )
       case 3: // unit
-        return () => Either.right(null)
+        return () => Result.succeed(null)
       case 4: // boolean
-        return () => Either.right(r.readBool())
+        return () => Result.succeed(r.readBool())
       case 5:
       case 6:
       case 12:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Error("unexpected type tag without type application")
         )
       case 7: {
         const containerType = typeList.shift()
 
         if (containerType === undefined) {
-          return yield* Either.left(
+          return yield* Result.fail(
             new Error("expected nested type for container")
           )
         }
@@ -859,11 +851,11 @@ const makeTypedDecoder = (
             const nestedContainerType = typeList.shift()
 
             if (nestedContainerType === undefined) {
-              return yield* Either.left(
+              return yield* Result.fail(
                 new Error("expected nested type for container")
               )
             } else if (nestedContainerType != 6) {
-              return yield* Either.left(
+              return yield* Result.fail(
                 new Error(
                   `unexpected nested container type tag (expected 6, got ${nestedContainerType})`
                 )
@@ -874,14 +866,13 @@ const makeTypedDecoder = (
             const secondReader = yield* makeTypedDecoder(r, typeList)
 
             return () =>
-              Either.zipWith(
-                firstReader(),
-                secondReader(),
-                (first, second) => ({ first, second })
-              )
+              zipWith(firstReader(), secondReader(), (first, second) => ({
+                first,
+                second
+              }))
           }
           default:
-            return yield* Either.left(
+            return yield* Result.fail(
               new Error(`unexpected container type tag ${containerType}`)
             )
         }
@@ -889,20 +880,20 @@ const makeTypedDecoder = (
       case 8:
         return () =>
           Data.decode(r.readBytes()).pipe(
-            Either.map((d) => ({ data: d })),
-            Either.mapLeft((e) => new Error(e.message))
+            Result.map((d) => ({ data: d })),
+            Result.mapError((e) => new Error(e.message))
           )
       case 9:
         return () =>
           Bls12_381.decodeG1(toUint8Array(r.readBytes())).pipe(
-            Either.map((p) => ({ g1Element: g1ToTuple(p) })),
-            Either.mapLeft((e) => new Error(e.message))
+            Result.map((p) => ({ g1Element: g1ToTuple(p) })),
+            Result.mapError((e) => new Error(e.message))
           )
       case 10:
         return () =>
           Bls12_381.decodeG2(toUint8Array(r.readBytes())).pipe(
-            Either.map((p) => ({ g2Element: g2ToTuple(p) })),
-            Either.mapLeft((e) => new Error(e.message))
+            Result.map((p) => ({ g2Element: g2ToTuple(p) })),
+            Result.mapError((e) => new Error(e.message))
           )
       case 11:
         return () => decodeMlResult(r.readBytes())
@@ -921,7 +912,7 @@ const makeTypedDecoder = (
           return makeAssetValue(entries, "Value Flat decoder")
         }
       default:
-        return yield* Either.left(
+        return yield* Result.fail(
           new Error(`unhandled value type ${type.toString()}`)
         )
     }
@@ -930,72 +921,72 @@ const makeTypedDecoder = (
 function makeTypedListDecoder(
   r: Flat.Reader,
   itemTypeList: number[]
-): Either.Either<ValueDecoder, TypeDecodingError> {
-  const itemTypeParts = Either.all(
+): Result.Result<ValueDecoder, TypeDecodingError> {
+  const itemTypeParts = Result.all(
     itemTypeList.map((x) => Bits.fromByte(x, 4, false))
   )
 
-  if (Either.isLeft(itemTypeParts)) {
-    return Either.left(itemTypeParts.left)
+  if (Result.isFailure(itemTypeParts)) {
+    return Result.fail(itemTypeParts.failure)
   }
 
-  const itemType = itemTypeParts.right.join("1") as Type.Type
+  const itemType = itemTypeParts.success.join("1") as Type.Type
   const itemDecoder = makeTypedDecoder(r, itemTypeList)
 
-  if (Either.isLeft(itemDecoder)) {
-    return Either.left(itemDecoder.left)
+  if (Result.isFailure(itemDecoder)) {
+    return Result.fail(itemDecoder.failure)
   }
 
-  return Either.right(() => {
+  return Result.succeed(() => {
     const items: Value[] = []
 
     while (r.readBool()) {
-      const item = itemDecoder.right()
+      const item = itemDecoder.success()
 
-      if (item._tag == "Left") {
-        return Either.left(item.left)
+      if (item._tag == "Failure") {
+        return Result.fail(item.failure)
       }
 
-      items.push(item.right)
+      items.push(item.success)
     }
 
-    return Either.right({ items, itemType })
+    return Result.succeed({ items, itemType })
   })
 }
 
 function makeTypedArrayDecoder(
   r: Flat.Reader,
   itemTypeList: number[]
-): Either.Either<ValueDecoder, TypeDecodingError> {
-  const itemTypeParts = Either.all(
+): Result.Result<ValueDecoder, TypeDecodingError> {
+  const itemTypeParts = Result.all(
     itemTypeList.map((x) => Bits.fromByte(x, 4, false))
   )
 
-  if (Either.isLeft(itemTypeParts)) {
-    return Either.left(itemTypeParts.left)
+  if (Result.isFailure(itemTypeParts)) {
+    return Result.fail(itemTypeParts.failure)
   }
 
-  const itemType = itemTypeParts.right.join("1") as Type.Type
+  const itemType = itemTypeParts.success.join("1") as Type.Type
   const itemDecoder = makeTypedDecoder(r, itemTypeList)
 
-  if (Either.isLeft(itemDecoder)) {
-    return Either.left(itemDecoder.left)
+  if (Result.isFailure(itemDecoder)) {
+    return Result.fail(itemDecoder.failure)
   }
 
-  return Either.right(() => {
+  return Result.succeed(() => {
     const items: Value[] = []
 
     while (r.readBool()) {
-      const item = itemDecoder.right()
+      const item = itemDecoder.success()
 
-      if (Either.isLeft(item)) {
-        return Either.left(item.left)
+      if (Result.isFailure(item)) {
+        return Result.fail(item.failure)
       }
 
-      items.push(item.right)
+      items.push(item.success)
     }
 
-    return Either.right({ _tag: "Array", items, itemType })
+    return Result.succeed({ _tag: "Array", items, itemType })
   })
 }
 /**
@@ -1003,14 +994,14 @@ function makeTypedArrayDecoder(
  * Takes the type bits into account
  * @param r
  */
-export const decode = (r: Flat.Reader): Either.Either<Value, Error> =>
-  Either.gen(function* () {
+export const decode = (r: Flat.Reader): Result.Result<Value, Error> =>
+  Result.gen(function* () {
     const typeList = r.readList((r) => r.readBits(4))
 
     const callback = yield* makeTypedDecoder(r, typeList)
 
     if (typeList.length != 0) {
-      return yield* Either.left(new Error("did not consume all type bits"))
+      return yield* Result.fail(new Error("did not consume all type bits"))
     }
 
     return yield* callback()
@@ -1028,10 +1019,10 @@ export function toString(v: Value): string {
     return `[${v.entries
       .map(
         ({ policy, tokens }) =>
-          `(#${Encoding.encodeHex(policy)}, [${tokens
+          `(#${Hex.encode(policy)}, [${tokens
             .map(
               ({ name, quantity }) =>
-                `(#${Encoding.encodeHex(name)}, ${quantity.toString()})`
+                `(#${Hex.encode(name)}, ${quantity.toString()})`
             )
             .join(", ")}])`
       )
@@ -1041,7 +1032,7 @@ export function toString(v: Value): string {
   } else if (v === null) {
     return "()"
   } else if (v instanceof Uint8Array) {
-    return `#${Encoding.encodeHex(v)}`
+    return `#${Hex.encode(v)}`
   } else if (typeof v == "string") {
     return `"${v}"`
   } else if (typeof v == "bigint") {
@@ -1057,11 +1048,11 @@ export function toString(v: Value): string {
       return `[${v.items.map(toString).join(", ")}]`
     }
   } else if ("g1Element" in v) {
-    return `0x${Encoding.encodeHex(Bls12_381.encodeG1(tupleToG1(v.g1Element)))}`
+    return `0x${Hex.encode(Bls12_381.encodeG1(tupleToG1(v.g1Element)))}`
   } else if ("g2Element" in v) {
-    return `0x${Encoding.encodeHex(Bls12_381.encodeG2(tupleToG2(v.g2Element)))}`
+    return `0x${Hex.encode(Bls12_381.encodeG2(tupleToG2(v.g2Element)))}`
   } else if ("mlResult" in v) {
-    return `0x${Encoding.encodeHex(toUint8Array(encodeMlResult(v.mlResult)))}`
+    return `0x${Hex.encode(toUint8Array(encodeMlResult(v.mlResult)))}`
   } else {
     throw new Error(
       `unhandled value kind in Uplc.Value.toString() (got: ${v as unknown as any})`
@@ -1145,9 +1136,9 @@ function encodeFp48(x: bigint): number[] {
   return bytes
 }
 
-function decodeFp48(bytes: number[]): Either.Either<bigint, Error> {
+function decodeFp48(bytes: number[]): Result.Result<bigint, Error> {
   return BigEndian.decode(bytes).pipe(
-    Either.mapLeft((e) => new Error(e.message))
+    Result.mapError((e) => new Error(e.message))
   )
 }
 
@@ -1169,22 +1160,22 @@ function encodeMlResult(mlResult: Bls12_381_MlResult["mlResult"]): number[] {
 
 function decodeMlResult(
   bytes: number[]
-): Either.Either<Bls12_381_MlResult, Error> {
+): Result.Result<Bls12_381_MlResult, Error> {
   if (bytes.length != 576) {
-    return Either.left(new Error(`expected 576 bytes for bls12_381_mlresult`))
+    return Result.fail(new Error(`expected 576 bytes for bls12_381_mlresult`))
   }
 
   let offset = 0
-  const readFp2 = (): Either.Either<[bigint, bigint], Error> => {
+  const readFp2 = (): Result.Result<[bigint, bigint], Error> => {
     const x = decodeFp48(bytes.slice(offset, offset + 48))
     offset += 48
     const y = decodeFp48(bytes.slice(offset, offset + 48))
     offset += 48
 
-    return Either.zipWith(x, y, (x, y) => [x, y])
+    return zipWith(x, y, (x, y) => [x, y])
   }
 
-  return Either.gen(function* () {
+  return Result.gen(function* () {
     return {
       mlResult: [
         [yield* readFp2(), yield* readFp2(), yield* readFp2()],

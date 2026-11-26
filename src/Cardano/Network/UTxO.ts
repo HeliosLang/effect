@@ -9,7 +9,7 @@ import {
 } from "./errors.js"
 
 // TODO: add UTxONotFound and UTxOAlreadySpent errors
-class UTxO$ extends Context.Tag("Cardano.Network.UTxO")<
+class UTxO$ extends Context.Service<
   UTxO$,
   (
     ref: UTxORef
@@ -17,7 +17,7 @@ class UTxO$ extends Context.Tag("Cardano.Network.UTxO")<
     UTxO,
     ConnectionError | UnexpectedFormat | UTxONotFound | UTxOAlreadySpent
   >
->() {}
+>()("Cardano.Network.UTxO") {}
 
 export { UTxO$ as UTxO }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Either } from "effect"
+import { Effect, Result } from "effect"
 import { runSync } from "effect/Effect"
 import { makeStream, toArray, toHex } from "./Bytes.js"
 import * as Cbor from "./Cbor.js"
@@ -9,23 +9,27 @@ const TRUE_CBOR_BYTE = 0xf5
 
 describe("Cbor.decodeBool", () => {
   it(`returns false for [${FALSE_CBOR_BYTE}]`, () => {
-    expect(runSync(Cbor.decodeBool([FALSE_CBOR_BYTE]))).toBe(false)
+    expect(runSync(Effect.fromResult(Cbor.decodeBool([FALSE_CBOR_BYTE])))).toBe(
+      false
+    )
   })
 
   it(`returns true for [${TRUE_CBOR_BYTE}]`, () => {
-    expect(runSync(Cbor.decodeBool([TRUE_CBOR_BYTE]))).toBe(true)
+    expect(runSync(Effect.fromResult(Cbor.decodeBool([TRUE_CBOR_BYTE])))).toBe(
+      true
+    )
   })
 
   it("fails for [0xf6]", () => {
-    expect(() => runSync(Cbor.decodeBool([0xf6]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeBool([0xf6])))).toThrow()
   })
 
   it("fails for [0xf3]", () => {
-    expect(() => runSync(Cbor.decodeBool([0xf3]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeBool([0xf3])))).toThrow()
   })
 
   it("fails for empty bytes", () => {
-    expect(() => runSync(Cbor.decodeBool([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeBool([])))).toThrow()
   })
 })
 
@@ -69,22 +73,30 @@ describe("Cbor.isBool", () => {
 
 describe("Cbor.decodeBytes()", () => {
   it("returns [] for [0x40]", () => {
-    expect(runSync(Cbor.decodeBytes([0x40]))).toEqual([])
+    expect(runSync(Effect.fromResult(Cbor.decodeBytes([0x40])))).toEqual([])
   })
 
   it("returns [1,2,3,4] for #4401020304", () => {
-    expect(runSync(Cbor.decodeBytes("4401020304"))).toEqual([1, 2, 3, 4])
+    expect(runSync(Effect.fromResult(Cbor.decodeBytes("4401020304")))).toEqual([
+      1, 2, 3, 4
+    ])
   })
 
   it("returns #4d01000033222220051200120011 for #4e4d01000033222220051200120011", () => {
-    expect(runSync(Cbor.decodeBytes("4e4d01000033222220051200120011"))).toEqual(
-      toArray("4d01000033222220051200120011")
-    )
+    expect(
+      runSync(
+        Effect.fromResult(Cbor.decodeBytes("4e4d01000033222220051200120011"))
+      )
+    ).toEqual(toArray("4d01000033222220051200120011"))
   })
 
   it("fails when trying to decode a list", () => {
     expect(() => {
-      runSync(Cbor.decodeBytes(Cbor.encodeDefList([Cbor.encodeInt(0)])))
+      runSync(
+        Effect.fromResult(
+          Cbor.decodeBytes(Cbor.encodeDefList([Cbor.encodeInt(0)]))
+        )
+      )
     }).toThrow()
   })
 })
@@ -110,7 +122,9 @@ describe("Cbor.encodeBytes()/Cbor.decodeBytes() roundtrip", () => {
     const split = i % 2 == 0
 
     it(`ok for ${toHex(v)}`, () => {
-      expect(runSync(Cbor.decodeBytes(Cbor.encodeBytes(v, split)))).toEqual(v)
+      expect(
+        runSync(Effect.fromResult(Cbor.decodeBytes(Cbor.encodeBytes(v, split))))
+      ).toEqual(v)
     })
   })
 })
@@ -180,7 +194,9 @@ describe("Cbor.decodeConstr", () => {
     testVectors.forEach((v) => {
       it(`ok for ${v}`, () => {
         const actual = runSync(
-          Cbor.decodeConstr([Cbor.decodeBytes, Cbor.decodeConstr([])])(v)
+          Effect.fromResult(
+            Cbor.decodeConstr([Cbor.decodeBytes, Cbor.decodeConstr([])])(v)
+          )
         )
 
         expect(actual).toEqual(expected)
@@ -188,18 +204,20 @@ describe("Cbor.decodeConstr", () => {
 
       it(`fails for ${v} too few field decoders`, () => {
         expect(() =>
-          runSync(Cbor.decodeConstr([Cbor.decodeBytes])(v))
+          runSync(Effect.fromResult(Cbor.decodeConstr([Cbor.decodeBytes])(v)))
         ).toThrow()
       })
 
       it(`fails for ${v} too many field decoders`, () => {
         expect(() =>
           runSync(
-            Cbor.decodeConstr([
-              Cbor.decodeBytes,
-              Cbor.decodeConstr([]),
-              Cbor.decodeInt
-            ])(v)
+            Effect.fromResult(
+              Cbor.decodeConstr([
+                Cbor.decodeBytes,
+                Cbor.decodeConstr([]),
+                Cbor.decodeInt
+              ])(v)
+            )
           )
         ).toThrow()
       })
@@ -207,11 +225,15 @@ describe("Cbor.decodeConstr", () => {
   })
 
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeConstr([])([]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeConstr([])([])))
+    ).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeConstr([])([0]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeConstr([])([0])))
+    ).toThrow()
   })
 
   describe(`returns [0, [[0,[[[0, [[], [[0, [[], 2123n]]]]]], [[0, [[], [[0, [[], 2223n]]]]]]]]]]`, () => {
@@ -239,26 +261,28 @@ describe("Cbor.decodeConstr", () => {
     testVectors.forEach((v) => {
       it(`ok for ${v}`, () => {
         const actual = runSync(
-          Cbor.decodeConstr([
+          Effect.fromResult(
             Cbor.decodeConstr([
-              Cbor.decodeList(
-                Cbor.decodeConstr([
-                  Cbor.decodeBytes,
-                  Cbor.decodeList(
-                    Cbor.decodeConstr([Cbor.decodeBytes, Cbor.decodeInt])
-                  )
-                ])
-              ),
-              Cbor.decodeList(
-                Cbor.decodeConstr([
-                  Cbor.decodeBytes,
-                  Cbor.decodeList(
-                    Cbor.decodeConstr([Cbor.decodeBytes, Cbor.decodeInt])
-                  )
-                ])
-              )
-            ])
-          ])(v)
+              Cbor.decodeConstr([
+                Cbor.decodeList(
+                  Cbor.decodeConstr([
+                    Cbor.decodeBytes,
+                    Cbor.decodeList(
+                      Cbor.decodeConstr([Cbor.decodeBytes, Cbor.decodeInt])
+                    )
+                  ])
+                ),
+                Cbor.decodeList(
+                  Cbor.decodeConstr([
+                    Cbor.decodeBytes,
+                    Cbor.decodeList(
+                      Cbor.decodeConstr([Cbor.decodeBytes, Cbor.decodeInt])
+                    )
+                  ])
+                )
+              ])
+            ])(v)
+          )
         )
 
         expect(actual).toEqual(expected)
@@ -334,8 +358,10 @@ describe("bad constr tags", () => {
     it(`fails decoding tag ${t}`, () => {
       expect(() =>
         runSync(
-          Cbor.decodeConstr([])(
-            Cbor.encodeDefHead(6, BigInt(t)).concat(Cbor.encodeList([]))
+          Effect.fromResult(
+            Cbor.decodeConstr([])(
+              Cbor.encodeDefHead(6, BigInt(t)).concat(Cbor.encodeList([]))
+            )
           )
         )
       ).toThrow()
@@ -345,11 +371,13 @@ describe("bad constr tags", () => {
   it("fails for tag 102 with bad second header", () => {
     expect(() =>
       runSync(
-        Cbor.decodeConstr([])(
-          Cbor.encodeDefHead(6, 102n)
-            .concat(Cbor.encodeDefHead(0, 0n))
-            .concat(Cbor.encodeInt(0n))
-            .concat(Cbor.encodeList([]))
+        Effect.fromResult(
+          Cbor.decodeConstr([])(
+            Cbor.encodeDefHead(6, 102n)
+              .concat(Cbor.encodeDefHead(0, 0n))
+              .concat(Cbor.encodeInt(0n))
+              .concat(Cbor.encodeList([]))
+          )
         )
       )
     ).toThrow()
@@ -362,10 +390,12 @@ describe("Cbor.encodeConstr()/Cbor.decodeConstr() roundtrip homogenous field typ
     const fields = [0n, 1n, 2n, 3n]
 
     const actual = runSync(
-      Cbor.decodeConstr(Cbor.decodeInt)(
-        Cbor.encodeConstr(
-          tag,
-          fields.map((item) => Cbor.encodeInt(item))
+      Effect.fromResult(
+        Cbor.decodeConstr(Cbor.decodeInt)(
+          Cbor.encodeConstr(
+            tag,
+            fields.map((item) => Cbor.encodeInt(item))
+          )
         )
       )
     )
@@ -382,10 +412,11 @@ const tagsTestVector = [
 describe("Cbor.encodeConstr()/Cbor.decodeConstr() tag only roundtrip", () => {
   tagsTestVector.forEach((t) => {
     it(`ok for ${t}`, () => {
-      expect(runSync(Cbor.decodeConstr([])(Cbor.encodeConstr(t, [])))).toEqual([
-        t,
-        []
-      ])
+      expect(
+        runSync(
+          Effect.fromResult(Cbor.decodeConstr([])(Cbor.encodeConstr(t, [])))
+        )
+      ).toEqual([t, []])
     })
   })
 })
@@ -467,13 +498,13 @@ const floatTestVector: [number[], number][] = [
 describe("Cbor.decodeFloat()", () => {
   floatTestVector.forEach(([bytes, f]) => {
     it(`decodes #${toHex(bytes)} as ${f}`, () => {
-      expect(runSync(Cbor.decodeFloat(bytes))).toBe(f)
+      expect(runSync(Effect.fromResult(Cbor.decodeFloat(bytes)))).toBe(f)
     })
   })
 
   it("fails for non-float cbor", () => {
     expect(() => {
-      runSync(Cbor.decodeFloat([0]))
+      runSync(Effect.fromResult(Cbor.decodeFloat([0])))
     }).toThrow()
   })
 })
@@ -482,12 +513,12 @@ describe("Cbor.decodeFloat16()", () => {
   floatTestVector
     .filter(([bytes, f]) => bytes.length == 3 && !Number.isNaN(f))
     .forEach(([bytes, f]) => {
-      expect(runSync(Cbor.decodeFloat16(bytes))).toBe(f)
+      expect(runSync(Effect.fromResult(Cbor.decodeFloat16(bytes)))).toBe(f)
       expect(() => {
-        runSync(Cbor.decodeFloat32(bytes))
+        runSync(Effect.fromResult(Cbor.decodeFloat32(bytes)))
       }).toThrow()
       expect(() => {
-        runSync(Cbor.decodeFloat64(bytes))
+        runSync(Effect.fromResult(Cbor.decodeFloat64(bytes)))
       }).toThrow()
     })
 })
@@ -498,11 +529,11 @@ describe("Cbor.decodeFloat32()", () => {
     .filter(([bytes, f]) => bytes.length == 5 && !Number.isNaN(f))
     .forEach(([bytes, f]) => {
       expect(() => {
-        runSync(Cbor.decodeFloat16(bytes))
+        runSync(Effect.fromResult(Cbor.decodeFloat16(bytes)))
       }).toThrow()
-      expect(runSync(Cbor.decodeFloat32(bytes))).toBe(f)
+      expect(runSync(Effect.fromResult(Cbor.decodeFloat32(bytes)))).toBe(f)
       expect(() => {
-        runSync(Cbor.decodeFloat64(bytes))
+        runSync(Effect.fromResult(Cbor.decodeFloat64(bytes)))
       }).toThrow()
     })
 })
@@ -513,12 +544,12 @@ describe("Cbor.decodeFloat64()", () => {
     .filter(([bytes, f]) => bytes.length == 9 && !Number.isNaN(f))
     .forEach(([bytes, f]) => {
       expect(() => {
-        runSync(Cbor.decodeFloat16(bytes))
+        runSync(Effect.fromResult(Cbor.decodeFloat16(bytes)))
       }).toThrow()
       expect(() => {
-        runSync(Cbor.decodeFloat32(bytes))
+        runSync(Effect.fromResult(Cbor.decodeFloat32(bytes)))
       }).toThrow()
-      expect(runSync(Cbor.decodeFloat64(bytes))).toBe(f)
+      expect(runSync(Effect.fromResult(Cbor.decodeFloat64(bytes)))).toBe(f)
     })
 })
 
@@ -597,16 +628,16 @@ const intTestVectors: [number | bigint, number[]][] = [
 describe("Cbor.decodeInt()", () => {
   intTestVectors.forEach(([x, bs]) => {
     it(`returns ${x} for #${toHex(bs)}`, () => {
-      expect(runSync(Cbor.decodeInt(bs))).toBe(BigInt(x))
+      expect(runSync(Effect.fromResult(Cbor.decodeInt(bs)))).toBe(BigInt(x))
     })
   })
 
   it("fails for [24]", () => {
-    expect(() => runSync(Cbor.decodeInt([24]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeInt([24])))).toThrow()
   })
 
   it("fails for empty bytes", () => {
-    expect(() => runSync(Cbor.decodeInt([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeInt([])))).toThrow()
   })
 })
 
@@ -649,32 +680,38 @@ describe("Cbor.isInt()", () => {
 })
 
 describe("Cbor.decodeList()", () => {
-  const unusedItemDecoder = () => Either.right(0)
+  const unusedItemDecoder = () => Result.succeed(0)
 
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeList(unusedItemDecoder)([]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeList(unusedItemDecoder)([])))
+    ).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeList(unusedItemDecoder)([0]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeList(unusedItemDecoder)([0])))
+    ).toThrow()
   })
 
   it("returns [] for [0x80]", () => {
-    expect(runSync(Cbor.decodeList(unusedItemDecoder)([0x80]))).toEqual([])
+    expect(
+      runSync(Effect.fromResult(Cbor.decodeList(unusedItemDecoder)([0x80])))
+    ).toEqual([])
   })
 
   it("returns [] for [0x9f, 0xff]", () => {
-    expect(runSync(Cbor.decodeList(unusedItemDecoder)([0x9f, 0xff]))).toEqual(
-      []
-    )
+    expect(
+      runSync(
+        Effect.fromResult(Cbor.decodeList(unusedItemDecoder)([0x9f, 0xff]))
+      )
+    ).toEqual([])
   })
 
   it("returns [1n,2n,3n] for #83010203", () => {
-    expect(runSync(Cbor.decodeList(Cbor.decodeInt)("83010203"))).toEqual([
-      1n,
-      2n,
-      3n
-    ])
+    expect(
+      runSync(Effect.fromResult(Cbor.decodeList(Cbor.decodeInt)("83010203")))
+    ).toEqual([1n, 2n, 3n])
   })
 
   describe("returns [1n,2n,3n,4n, ..., 25n]", () => {
@@ -687,7 +724,9 @@ describe("Cbor.decodeList()", () => {
 
     for (const v of variants) {
       it(`decodes #${v}`, () => {
-        expect(runSync(Cbor.decodeList(Cbor.decodeInt)(v))).toEqual(expected)
+        expect(
+          runSync(Effect.fromResult(Cbor.decodeList(Cbor.decodeInt)(v)))
+        ).toEqual(expected)
       })
     }
   })
@@ -695,46 +734,48 @@ describe("Cbor.decodeList()", () => {
 
 describe("Cbor.decodeListLazy()", () => {
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeListLazy([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeListLazy([])))).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeListLazy([0]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeListLazy([0])))).toThrow()
   })
 
   it("succeeds when not calling the callback for [0x80] (i.e. empty list)", () => {
-    runSync(Cbor.decodeListLazy([0x80]))
+    runSync(Effect.fromResult(Cbor.decodeListLazy([0x80])))
   })
 
   it("fails when calling the callback for [0x80] (i.e. empty list)", () => {
-    const callback = runSync(Cbor.decodeListLazy([0x80]))
+    const callback = runSync(Effect.fromResult(Cbor.decodeListLazy([0x80])))
 
     expect(() => {
-      runSync(callback(Cbor.decodeInt))
+      runSync(Effect.fromResult(callback(Cbor.decodeInt)))
     }).toThrow(/end-of-list/)
   })
 
   it("succeeds when not calling callback for [0x9f, 0xff] (i.e. empty list)", () => {
-    runSync(Cbor.decodeListLazy([0x9f, 0xff]))
+    runSync(Effect.fromResult(Cbor.decodeListLazy([0x9f, 0xff])))
   })
 
   it("fails when calling the callback for [0x9f, 0xff] (i.e. empty list)", () => {
-    const callback = runSync(Cbor.decodeListLazy([0x9f, 0xff]))
+    const callback = runSync(
+      Effect.fromResult(Cbor.decodeListLazy([0x9f, 0xff]))
+    )
 
     expect(() => {
-      runSync(callback(Cbor.decodeInt))
+      runSync(Effect.fromResult(callback(Cbor.decodeInt)))
     }).toThrow(/end-of-list/)
   })
 
   it("returns [1n,2n,3n] for #83010203", () => {
-    const callback = runSync(Cbor.decodeListLazy("83010203"))
+    const callback = runSync(Effect.fromResult(Cbor.decodeListLazy("83010203")))
 
-    expect(runSync(callback(Cbor.decodeInt))).toBe(1n)
-    expect(runSync(callback(Cbor.decodeInt))).toBe(2n)
-    expect(runSync(callback(Cbor.decodeInt))).toBe(3n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(1n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(2n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(3n)
 
     expect(() => {
-      runSync(callback(Cbor.decodeInt))
+      runSync(Effect.fromResult(callback(Cbor.decodeInt)))
     }).toThrow(/end-of-list/)
   })
 
@@ -746,14 +787,16 @@ describe("Cbor.decodeListLazy()", () => {
 
     for (const v of variants) {
       it(`decodes #${v}`, () => {
-        const callback = runSync(Cbor.decodeListLazy(v))
+        const callback = runSync(Effect.fromResult(Cbor.decodeListLazy(v)))
 
         for (let i = 1; i <= 25; i++) {
-          expect(runSync(callback(Cbor.decodeInt))).toBe(BigInt(i))
+          expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(
+            BigInt(i)
+          )
         }
 
         expect(() => {
-          runSync(callback(Cbor.decodeInt))
+          runSync(Effect.fromResult(callback(Cbor.decodeInt)))
         }).toThrow(/end-of-list/)
       })
     }
@@ -762,40 +805,50 @@ describe("Cbor.decodeListLazy()", () => {
 
 describe("Cbor.decodeListLazyOption()", () => {
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeListLazyOption([]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeListLazyOption([])))
+    ).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeListLazyOption([0]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeListLazyOption([0])))
+    ).toThrow()
   })
 
   it("succeeds when not calling the callback for [0x80] (i.e. empty list)", () => {
-    runSync(Cbor.decodeListLazy([0x80]))
+    runSync(Effect.fromResult(Cbor.decodeListLazy([0x80])))
   })
 
   it("returns undefined when calling the callback for [0x80] (i.e. empty list)", () => {
-    const callback = runSync(Cbor.decodeListLazyOption([0x80]))
+    const callback = runSync(
+      Effect.fromResult(Cbor.decodeListLazyOption([0x80]))
+    )
 
-    expect(runSync(callback(Cbor.decodeInt))).toBe(undefined)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(undefined)
   })
 
   it("succeeds when not calling callback for [0x9f, 0xff] (i.e. empty list)", () => {
-    runSync(Cbor.decodeListLazyOption([0x9f, 0xff]))
+    runSync(Effect.fromResult(Cbor.decodeListLazyOption([0x9f, 0xff])))
   })
 
   it("returns undefined when calling the callback for [0x9f, 0xff] (i.e. empty list)", () => {
-    const callback = runSync(Cbor.decodeListLazyOption([0x9f, 0xff]))
+    const callback = runSync(
+      Effect.fromResult(Cbor.decodeListLazyOption([0x9f, 0xff]))
+    )
 
-    expect(runSync(callback(Cbor.decodeInt))).toBe(undefined)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(undefined)
   })
 
   it("returns [1n,2n,3n] for #83010203", () => {
-    const callback = runSync(Cbor.decodeListLazyOption("83010203"))
+    const callback = runSync(
+      Effect.fromResult(Cbor.decodeListLazyOption("83010203"))
+    )
 
-    expect(runSync(callback(Cbor.decodeInt))).toBe(1n)
-    expect(runSync(callback(Cbor.decodeInt))).toBe(2n)
-    expect(runSync(callback(Cbor.decodeInt))).toBe(3n)
-    expect(runSync(callback(Cbor.decodeInt))).toBe(undefined)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(1n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(2n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(3n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(undefined)
   })
 
   describe("returns [1n,2n,3n,4n, ..., 25n]", () => {
@@ -806,13 +859,19 @@ describe("Cbor.decodeListLazyOption()", () => {
 
     for (const v of variants) {
       it(`decodes #${v}`, () => {
-        const callback = runSync(Cbor.decodeListLazyOption(v))
+        const callback = runSync(
+          Effect.fromResult(Cbor.decodeListLazyOption(v))
+        )
 
         for (let i = 1; i <= 25; i++) {
-          expect(runSync(callback(Cbor.decodeInt))).toBe(BigInt(i))
+          expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(
+            BigInt(i)
+          )
         }
 
-        expect(runSync(callback(Cbor.decodeInt))).toBe(undefined)
+        expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(
+          undefined
+        )
       })
     }
   })
@@ -858,29 +917,39 @@ describe("Cbor.isList()", () => {
 })
 
 describe("Cbor.decodeMap()", () => {
-  const unusedDecoder = () => Either.right(0)
+  const unusedDecoder = () => Result.succeed(0)
 
   it("fails for []", () => {
     expect(() =>
-      runSync(Cbor.decodeMap(unusedDecoder, unusedDecoder)([]))
+      runSync(
+        Effect.fromResult(Cbor.decodeMap(unusedDecoder, unusedDecoder)([]))
+      )
     ).toThrow()
   })
 
   it("fails for [0]", () => {
     expect(() =>
-      runSync(Cbor.decodeMap(unusedDecoder, unusedDecoder)([0]))
+      runSync(
+        Effect.fromResult(Cbor.decodeMap(unusedDecoder, unusedDecoder)([0]))
+      )
     ).toThrow()
   })
 
   it("returns [] for [0xa0]", () => {
     expect(
-      runSync(Cbor.decodeMap(unusedDecoder, unusedDecoder)([0xa0]))
+      runSync(
+        Effect.fromResult(Cbor.decodeMap(unusedDecoder, unusedDecoder)([0xa0]))
+      )
     ).toEqual([])
   })
 
   it("returns [[1n, 2n], [3n, 4n]] for #a201020304", () => {
     expect(
-      runSync(Cbor.decodeMap(Cbor.decodeInt, Cbor.decodeInt)("a201020304"))
+      runSync(
+        Effect.fromResult(
+          Cbor.decodeMap(Cbor.decodeInt, Cbor.decodeInt)("a201020304")
+        )
+      )
     ).toEqual([
       [1n, 2n],
       [3n, 4n]
@@ -891,7 +960,11 @@ describe("Cbor.decodeMap()", () => {
     const cborHex =
       "b81f18736a6765745f6d696e746564187c683c7377697463683e1887683c7377697463683e188a683c7377697463683e1894683c7377697463683e1897683c7377697463683e18a1683c7377697463683e18a4683c7377697463683e18ae683c7377697463683e18b2683c7377697463683e18bc683c7377697463683e18c0683c7377697463683e18ca683c7377697463683e18ce683c7377697463683e18d8683c7377697463683e18dc683c7377697463683e18e6683c7377697463683e18e9683c61737369676e3e18f2683c7377697463683e18fc683c7377697463683e190100683c7377697463683e19010a683c7377697463683e19010e683c7377697463683e190118683c7377697463683e19011c683c7377697463683e190126683c7377697463683e190129683c7377697463683e190133683c7377697463683e190136683c7377697463683e19013b6f696e6469726563745f706f6c69637919013d683c61737369676e3e"
 
-    runSync(Cbor.decodeMap(Cbor.decodeInt, Cbor.decodeString)(cborHex))
+    runSync(
+      Effect.fromResult(
+        Cbor.decodeMap(Cbor.decodeInt, Cbor.decodeString)(cborHex)
+      )
+    )
   })
 })
 
@@ -904,7 +977,9 @@ describe("Cbor.encodeDefMap()", () => {
       ])
     )
 
-    runSync(Cbor.decodeMap(Cbor.decodeInt, Cbor.decodeString)(cbor))
+    runSync(
+      Effect.fromResult(Cbor.decodeMap(Cbor.decodeInt, Cbor.decodeString)(cbor))
+    )
   })
 })
 
@@ -948,12 +1023,14 @@ describe("Cbor.encodeMap()/Cbor.decodeMap() roundtrip", () => {
     it(`ok for ${JSON.stringify(v)}`, () => {
       expect(
         runSync(
-          Cbor.decodeMap(
-            Cbor.decodeString,
-            Cbor.decodeString
-          )(
-            Cbor.encodeMap(
-              v.map(([k, v]) => [Cbor.encodeString(k), Cbor.encodeString(v)])
+          Effect.fromResult(
+            Cbor.decodeMap(
+              Cbor.decodeString,
+              Cbor.decodeString
+            )(
+              Cbor.encodeMap(
+                v.map(([k, v]) => [Cbor.encodeString(k), Cbor.encodeString(v)])
+              )
             )
           )
         )
@@ -963,12 +1040,14 @@ describe("Cbor.encodeMap()/Cbor.decodeMap() roundtrip", () => {
     it(`ok for ${JSON.stringify(v)} (indef encoding)`, () => {
       expect(
         runSync(
-          Cbor.decodeMap(
-            Cbor.decodeString,
-            Cbor.decodeString
-          )(
-            Cbor.encodeIndefMap(
-              v.map(([k, v]) => [Cbor.encodeString(k), Cbor.encodeString(v)])
+          Effect.fromResult(
+            Cbor.decodeMap(
+              Cbor.decodeString,
+              Cbor.decodeString
+            )(
+              Cbor.encodeIndefMap(
+                v.map(([k, v]) => [Cbor.encodeString(k), Cbor.encodeString(v)])
+              )
             )
           )
         )
@@ -1009,15 +1088,17 @@ const NULL_CBOR_BYTE = 0xf6
 
 describe("Cbor.decodeNull()", () => {
   it("fails for empty bytes", () => {
-    expect(() => runSync(Cbor.decodeNull([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeNull([])))).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeNull([0]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeNull([0])))).toThrow()
   })
 
   it(`returns null for [${NULL_CBOR_BYTE}]`, () => {
-    expect(runSync(Cbor.decodeNull([NULL_CBOR_BYTE]))).toBe(null)
+    expect(runSync(Effect.fromResult(Cbor.decodeNull([NULL_CBOR_BYTE])))).toBe(
+      null
+    )
   })
 })
 
@@ -1058,10 +1139,12 @@ describe("Cbor.isNull()", () => {
 describe("Cbor.decodeObjectIKey()", () => {
   it("returns {1: 2n, 3: 4n} for #a201020304", () => {
     const actual = runSync(
-      Cbor.decodeObjectIKey({
-        1: Cbor.decodeInt,
-        3: Cbor.decodeInt
-      })("a201020304")
+      Effect.fromResult(
+        Cbor.decodeObjectIKey({
+          1: Cbor.decodeInt,
+          3: Cbor.decodeInt
+        })("a201020304")
+      )
     )
 
     expect(actual).toEqual({ 1: 2n, 3: 4n })
@@ -1093,10 +1176,12 @@ describe("Cbor.encodeObjectIKey()", () => {
 describe("Cbor.decodeObjectSKey()", () => {
   it("returns {a: 1n, b: [2n, 3n]} for #a26161016162820203", () => {
     const actual = runSync(
-      Cbor.decodeObjectSKey({
-        a: Cbor.decodeInt,
-        b: Cbor.decodeList(Cbor.decodeInt)
-      })("a26161016162820203")
+      Effect.fromResult(
+        Cbor.decodeObjectSKey({
+          a: Cbor.decodeInt,
+          b: Cbor.decodeList(Cbor.decodeInt)
+        })("a26161016162820203")
+      )
     )
 
     expect(actual).toEqual({ a: 1n, b: [2n, 3n] })
@@ -1104,13 +1189,15 @@ describe("Cbor.decodeObjectSKey()", () => {
 
   it('returns {a: "A", b: "B", c: "C", d: "D", e: "E"} for #a56161614161626142616361436164614461656145', () => {
     const actual = runSync(
-      Cbor.decodeObjectSKey({
-        a: Cbor.decodeString,
-        b: Cbor.decodeString,
-        c: Cbor.decodeString,
-        d: Cbor.decodeString,
-        e: Cbor.decodeString
-      })("a56161614161626142616361436164614461656145")
+      Effect.fromResult(
+        Cbor.decodeObjectSKey({
+          a: Cbor.decodeString,
+          b: Cbor.decodeString,
+          c: Cbor.decodeString,
+          d: Cbor.decodeString,
+          e: Cbor.decodeString
+        })("a56161614161626142616361436164614461656145")
+      )
     )
 
     expect(actual).toEqual({
@@ -1124,10 +1211,12 @@ describe("Cbor.decodeObjectSKey()", () => {
 
   it("returns {Fun: true, Amt: -2} for #bf6346756ef563416d7421ff", () => {
     const actual = runSync(
-      Cbor.decodeObjectSKey({
-        Fun: Cbor.decodeBool,
-        Amt: Cbor.decodeInt
-      })("bf6346756ef563416d7421ff")
+      Effect.fromResult(
+        Cbor.decodeObjectSKey({
+          Fun: Cbor.decodeBool,
+          Amt: Cbor.decodeInt
+        })("bf6346756ef563416d7421ff")
+      )
     )
 
     expect(actual).toEqual({ Fun: true, Amt: -2n })
@@ -1136,9 +1225,11 @@ describe("Cbor.decodeObjectSKey()", () => {
   it("fails for #bf6346756ef563416d7421ff if Amt decoder isn't specified", () => {
     expect(() =>
       runSync(
-        Cbor.decodeObjectSKey({
-          Fun: Cbor.decodeBool
-        })("bf6346756ef563416d7421ff")
+        Effect.fromResult(
+          Cbor.decodeObjectSKey({
+            Fun: Cbor.decodeBool
+          })("bf6346756ef563416d7421ff")
+        )
       )
     ).toThrow()
   })
@@ -1202,39 +1293,45 @@ describe("Cbor.isObject()", () => {
 
 describe("Cbor.decodeString()", () => {
   it('returns "" for [0x60]', () => {
-    expect(runSync(Cbor.decodeString([0x60]))).toBe("")
+    expect(runSync(Effect.fromResult(Cbor.decodeString([0x60])))).toBe("")
   })
 
   it('returns "a" for [0x61, 0x61]', () => {
-    expect(runSync(Cbor.decodeString([0x61, 0x61]))).toBe("a")
+    expect(runSync(Effect.fromResult(Cbor.decodeString([0x61, 0x61])))).toBe(
+      "a"
+    )
   })
 
   it('returns "IETF" for #6449455446', () => {
-    expect(runSync(Cbor.decodeString("6449455446"))).toBe("IETF")
+    expect(runSync(Effect.fromResult(Cbor.decodeString("6449455446")))).toBe(
+      "IETF"
+    )
   })
 
   it('returns ""\\" for #62225c', () => {
-    expect(runSync(Cbor.decodeString("62225c"))).toBe('"\\')
+    expect(runSync(Effect.fromResult(Cbor.decodeString("62225c")))).toBe('"\\')
   })
 
   it('returns "ü" for #62c3bc', () => {
-    expect(runSync(Cbor.decodeString("62c3bc"))).toBe("ü")
+    expect(runSync(Effect.fromResult(Cbor.decodeString("62c3bc")))).toBe("ü")
   })
 
   it('returns "水" for #63e6b0b4', () => {
-    expect(runSync(Cbor.decodeString("63e6b0b4"))).toBe("水")
+    expect(runSync(Effect.fromResult(Cbor.decodeString("63e6b0b4")))).toBe("水")
   })
 
   it('returns "𐅑" for #64f0908591', () => {
-    expect(runSync(Cbor.decodeString("64f0908591"))).toBe("𐅑")
+    expect(runSync(Effect.fromResult(Cbor.decodeString("64f0908591")))).toBe(
+      "𐅑"
+    )
   })
 
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeString([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeString([])))).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeString([0]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeString([0])))).toThrow()
   })
 })
 
@@ -1313,7 +1410,11 @@ describe("Cbor.encodeString()/Cbor.decodeString() roundtrip", () => {
     const split = i % 2 == 0
 
     it(`ok for "${v}" with split=${split}`, () => {
-      expect(runSync(Cbor.decodeString(Cbor.encodeString(v, split)))).toBe(v)
+      expect(
+        runSync(
+          Effect.fromResult(Cbor.decodeString(Cbor.encodeString(v, split)))
+        )
+      ).toBe(v)
     })
   })
 })
@@ -1348,25 +1449,25 @@ describe("Cbor.isString()", () => {
 
 describe("Cbor.decodeTag()", () => {
   it("returns 1 for #c11a514b67b0", () => {
-    expect(runSync(Cbor.decodeTag("c11a514b67b0"))).toBe(1n)
+    expect(runSync(Effect.fromResult(Cbor.decodeTag("c11a514b67b0")))).toBe(1n)
   })
 
   it(`returns 1363896240 after decoding tag of #c11a514b67b0`, () => {
     const stream = makeStream("c11a514b67b0")
-    runSync(Cbor.decodeTag(stream))
-    expect(runSync(Cbor.decodeInt(stream))).toBe(1363896240n)
+    runSync(Effect.fromResult(Cbor.decodeTag(stream)))
+    expect(runSync(Effect.fromResult(Cbor.decodeInt(stream)))).toBe(1363896240n)
   })
 
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeTag([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeTag([])))).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeTag([0]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeTag([0])))).toThrow()
   })
 
   it("decodes tag in d90102 as 258", () => {
-    expect(runSync(Cbor.decodeTag("d90102"))).toBe(258n)
+    expect(runSync(Effect.fromResult(Cbor.decodeTag("d90102")))).toBe(258n)
   })
 })
 
@@ -1400,25 +1501,36 @@ describe("Cbor.decodeTagged()", () => {
   it("returns 1 when decoding first item of tuple [0, 1]", () => {
     const tupleBytes = Cbor.encodeTuple([Cbor.encodeInt(0), Cbor.encodeInt(1)])
 
-    const [tag, decodeItem] = runSync(Cbor.decodeTagged(tupleBytes))
+    const [tag, decodeItem] = runSync(
+      Effect.fromResult(Cbor.decodeTagged(tupleBytes))
+    )
 
-    expect([tag, runSync(decodeItem(Cbor.decodeInt))]).toEqual([0, 1n])
+    expect([
+      tag,
+      runSync(Effect.fromResult(decodeItem(Cbor.decodeInt)))
+    ]).toEqual([0, 1n])
   })
 
   it("fails when decoding too many items", () => {
     const tupleBytes = Cbor.encodeTuple([Cbor.encodeInt(0), Cbor.encodeInt(1)])
 
-    const decodeItem = runSync(Cbor.decodeTagged(tupleBytes))[1]
+    const decodeItem = runSync(
+      Effect.fromResult(Cbor.decodeTagged(tupleBytes))
+    )[1]
 
-    runSync(decodeItem(Cbor.decodeInt))
+    runSync(Effect.fromResult(decodeItem(Cbor.decodeInt)))
 
-    expect(() => runSync(decodeItem(Cbor.decodeInt))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(decodeItem(Cbor.decodeInt)))
+    ).toThrow()
   })
 
   it("returns tag 0 for d87982581cbd99a373075d42fe4ac9109515e46303d0940cb9620bf058b87986a9d87980 (plain const)", () => {
     const [tag] = runSync(
-      Cbor.decodeTagged(
-        "d87982581cbd99a373075d42fe4ac9109515e46303d0940cb9620bf058b87986a9d87980"
+      Effect.fromResult(
+        Cbor.decodeTagged(
+          "d87982581cbd99a373075d42fe4ac9109515e46303d0940cb9620bf058b87986a9d87980"
+        )
       )
     )
 
@@ -1441,11 +1553,13 @@ describe("Cbor.decodeTuple()", () => {
     for (const v of variants) {
       it(`decodes #${v}`, () => {
         const actual = runSync(
-          Cbor.decodeTuple([
-            Cbor.decodeInt,
-            Cbor.decodeList(Cbor.decodeInt),
-            Cbor.decodeList(Cbor.decodeInt)
-          ])(v)
+          Effect.fromResult(
+            Cbor.decodeTuple([
+              Cbor.decodeInt,
+              Cbor.decodeList(Cbor.decodeInt),
+              Cbor.decodeList(Cbor.decodeInt)
+            ])(v)
+          )
         )
 
         expect(actual).toEqual(expected)
@@ -1455,10 +1569,12 @@ describe("Cbor.decodeTuple()", () => {
 
   it('returns ["a", {b: "c"}] for #826161a161626163', () => {
     const actual = runSync(
-      Cbor.decodeTuple([
-        Cbor.decodeString,
-        Cbor.decodeObjectSKey({ b: Cbor.decodeString })
-      ])("826161a161626163")
+      Effect.fromResult(
+        Cbor.decodeTuple([
+          Cbor.decodeString,
+          Cbor.decodeObjectSKey({ b: Cbor.decodeString })
+        ])("826161a161626163")
+      )
     )
 
     expect(actual).toEqual(["a", { b: "c" }])
@@ -1466,10 +1582,12 @@ describe("Cbor.decodeTuple()", () => {
 
   it('returns ["a", {b: "c"}] for #826161bf61626163ff', () => {
     const actual = runSync(
-      Cbor.decodeTuple([
-        Cbor.decodeString,
-        Cbor.decodeObjectSKey({ b: Cbor.decodeString })
-      ])("826161bf61626163ff")
+      Effect.fromResult(
+        Cbor.decodeTuple([
+          Cbor.decodeString,
+          Cbor.decodeObjectSKey({ b: Cbor.decodeString })
+        ])("826161bf61626163ff")
+      )
     )
 
     expect(actual).toEqual(["a", { b: "c" }])
@@ -1477,10 +1595,12 @@ describe("Cbor.decodeTuple()", () => {
 
   it('returns ["a", {b: "c"}] for #826161bf61626163ff, with the second decoder being optional', () => {
     const actual = runSync(
-      Cbor.decodeTuple(
-        [Cbor.decodeString],
-        [Cbor.decodeObjectSKey({ b: Cbor.decodeString })]
-      )("826161bf61626163ff")
+      Effect.fromResult(
+        Cbor.decodeTuple(
+          [Cbor.decodeString],
+          [Cbor.decodeObjectSKey({ b: Cbor.decodeString })]
+        )("826161bf61626163ff")
+      )
     )
 
     expect(actual).toEqual(["a", { b: "c" }])
@@ -1489,15 +1609,17 @@ describe("Cbor.decodeTuple()", () => {
   it("fails if an optional decoder is missing for third entry", () => {
     expect(() => {
       runSync(
-        Cbor.decodeTuple(
-          [Cbor.decodeString],
-          [Cbor.decodeObjectSKey({ b: Cbor.decodeString })]
-        )(
-          Cbor.encodeTuple([
-            Cbor.encodeString("a"),
-            Cbor.encodeObjectSKey({ b: Cbor.encodeString("c") }),
-            Cbor.encodeInt(0)
-          ])
+        Effect.fromResult(
+          Cbor.decodeTuple(
+            [Cbor.decodeString],
+            [Cbor.decodeObjectSKey({ b: Cbor.decodeString })]
+          )(
+            Cbor.encodeTuple([
+              Cbor.encodeString("a"),
+              Cbor.encodeObjectSKey({ b: Cbor.encodeString("c") }),
+              Cbor.encodeInt(0)
+            ])
+          )
         )
       )
     }).toThrow()
@@ -1506,61 +1628,76 @@ describe("Cbor.decodeTuple()", () => {
   it("fails for #826161bf61626163ff when decoding 3 items", () => {
     expect(() =>
       runSync(
-        Cbor.decodeTuple([
-          Cbor.decodeString,
-          Cbor.decodeObjectSKey({ b: Cbor.decodeString }),
-          Cbor.decodeString
-        ])("826161bf61626163ff")
+        Effect.fromResult(
+          Cbor.decodeTuple([
+            Cbor.decodeString,
+            Cbor.decodeObjectSKey({ b: Cbor.decodeString }),
+            Cbor.decodeString
+          ])("826161bf61626163ff")
+        )
       )
     ).toThrow()
   })
 
   it("fails for #826161bf61626163ff when decoding only 1 item", () => {
     expect(() =>
-      runSync(Cbor.decodeTuple([Cbor.decodeString])("826161bf61626163ff"))
+      runSync(
+        Effect.fromResult(
+          Cbor.decodeTuple([Cbor.decodeString])("826161bf61626163ff")
+        )
+      )
     ).toThrow()
   })
 
   it("fails for #826161bf61626163ff when decoding 0 items", () => {
     expect(() => {
-      runSync(Cbor.decodeTuple([])("826161bf61626163ff"))
+      runSync(Effect.fromResult(Cbor.decodeTuple([])("826161bf61626163ff")))
     })
   })
 })
 
 describe("Cbor.decodeTupleLazy()", () => {
   it("fails for []", () => {
-    expect(() => runSync(Cbor.decodeTupleLazy([]))).toThrow()
+    expect(() => runSync(Effect.fromResult(Cbor.decodeTupleLazy([])))).toThrow()
   })
 
   it("fails for [0]", () => {
-    expect(() => runSync(Cbor.decodeTupleLazy([0]))).toThrow()
+    expect(() =>
+      runSync(Effect.fromResult(Cbor.decodeTupleLazy([0])))
+    ).toThrow()
   })
 
   it("succeeds when not calling the callback for [0x80] (i.e. empty list)", () => {
-    runSync(Cbor.decodeTupleLazy([0x80]))
+    runSync(Effect.fromResult(Cbor.decodeTupleLazy([0x80])))
   })
 
   it("fails when calling the callback for [0x80] (i.e. empty list)", () => {
-    const callback = runSync(Cbor.decodeTupleLazy([0x80]))
+    const callback = runSync(Effect.fromResult(Cbor.decodeTupleLazy([0x80])))
 
     expect(() => {
-      runSync(callback(Cbor.decodeInt))
+      runSync(Effect.fromResult(callback(Cbor.decodeInt)))
     }).toThrow(/end-of-list/)
   })
 
   it('returns [1n,"hello world"]', () => {
     const callback = runSync(
-      Cbor.decodeTupleLazy(
-        Cbor.encodeTuple([Cbor.encodeInt(1), Cbor.encodeString("hello world")])
+      Effect.fromResult(
+        Cbor.decodeTupleLazy(
+          Cbor.encodeTuple([
+            Cbor.encodeInt(1),
+            Cbor.encodeString("hello world")
+          ])
+        )
       )
     )
 
-    expect(runSync(callback(Cbor.decodeInt))).toBe(1n)
-    expect(runSync(callback(Cbor.decodeString))).toBe("hello world")
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeInt)))).toBe(1n)
+    expect(runSync(Effect.fromResult(callback(Cbor.decodeString)))).toBe(
+      "hello world"
+    )
 
     expect(() => {
-      runSync(callback(Cbor.decodeInt))
+      runSync(Effect.fromResult(callback(Cbor.decodeInt)))
     }).toThrow(/end-of-list/)
   })
 })
